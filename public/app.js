@@ -67,12 +67,16 @@ async function api(path, opts = {}) {
   return data;
 }
 
+const TOAST_MAX = 3;
 function toast(title, body = '', kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
-  el.innerHTML = `<b>${esc(title)}</b>${body ? `<span>${esc(body)}</span>` : ''}`;
-  el.onclick = () => el.remove();
-  $('#toasts').appendChild(el);
+  el.innerHTML = `<b>${esc(title)}</b>${body ? `<span>${esc(body)}</span>` : ''}<button class="toast-x" aria-label="Dismiss">${icon('x')}</button>`;
+  el.onclick = () => el.remove(); // the ✕, or a tap anywhere on it
+  const host = $('#toasts');
+  host.appendChild(el);
+  // Busy moments (many submissions at once) shouldn't cover the screen: keep only the newest few.
+  while (host.children.length > TOAST_MAX) host.firstElementChild.remove();
   setTimeout(() => el.remove(), kind ? 7000 : 3500);
 }
 
