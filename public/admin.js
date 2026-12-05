@@ -799,7 +799,7 @@ function bindCheckinToggle() {
   if (!sw) return;
   sw.onchange = async e => {
     const on = e.target.checked;
-    if (await setCheckin({ open: on })) { toast(on ? 'Check-in is open' : 'Check-in closed', on ? 'Players now see the scan banner.' : 'The banner is gone and the QR screen is blank.'); render(); }
+    if (await setCheckin({ open: on })) { toast(on ? 'Check-in is open' : 'Check-in closed', on ? 'Players now see the scan banner.' : 'Players now see “Check-in is closed”, and the QR screen is blank.'); render(); }
     else e.target.checked = !on;
   };
 }
@@ -822,7 +822,7 @@ async function viewCheckin() {
     </div>
     <div class="ci-cards">
       <div class="card sub-card">
-        <label class="setting"><div><b>Check-in open</b><div class="muted small">Players get a banner to scan the QR code shown at the venue. Turning it off removes the banner and blanks the QR screen.</div></div>
+        <label class="setting"><div><b>Check-in open</b><div class="muted small">Players get a banner to scan the QR code shown at the venue. Turning it off blanks the QR screen and players see “Check-in is closed”.</div></div>
           <span class="switch"><input type="checkbox" id="ciOpen" ${d.open ? 'checked' : ''}><span></span></span></label>
         ${d.open ? '' : `<div class="auto-close">
           <div><b>Auto turn on</b><div class="muted small">${d.openAt
@@ -836,8 +836,8 @@ async function viewCheckin() {
         </div>`}
         <div class="auto-close">
           <div><b>Auto turn off</b><div class="muted small">${d.closeAt
-            ? `Check-in turns off at <b>${istTime(d.closeAt)} IST</b>${istDayIfNotToday(d.closeAt)} · <span data-ci-left="${d.closeAt}" data-done="turning off…">${leftText(d.closeAt)}</span>. The QR screen goes blank then.`
-            : 'Set a time and check-in switches off by itself: the scan banner goes and the QR screen goes blank.'}</div></div>
+            ? `Check-in turns off at <b>${istTime(d.closeAt)} IST</b>${istDayIfNotToday(d.closeAt)} · <span data-ci-left="${d.closeAt}" data-done="turning off…">${leftText(d.closeAt)}</span>. Players see “Check-in is closed” and the QR screen goes blank then.`
+            : 'Set a date and time and check-in switches off by itself: players see “Check-in is closed” and the QR screen goes blank.'}</div></div>
           <div class="auto-row">
             <input class="input sm" type="datetime-local" id="ciCloseAt" value="${toISTInput(d.closeAt || (d.openAt ? d.openAt + 3600000 : nextHourIST()))}" aria-label="Auto turn off time (IST)">
             <button class="btn sm" id="ciCloseAtSet">${d.closeAt ? 'Update' : 'Set timer'}</button>
