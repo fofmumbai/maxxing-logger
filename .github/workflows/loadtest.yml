@@ -1,0 +1,80 @@
+# Load test the live site: 25 test teams x 4 players + 3 reviewers at once, from GitHub's fast network.
+# Run it by hand: Actions → Load test → Run workflow. Never runs on its own.
+#
+# It uses only its own "LOADTEST 01…25" teams and always deletes them afterwards (see loadtest/live.js).
+# Meanwhile it watches the server over SSH (memory, CPU, disk, restarts, errors in the log).
+#
+# Secrets: LOADTEST_ADMIN_PW (the super admin password), plus the deploy ones: DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS.
+
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      teams: { description: 'Test teams (4 players each)', default: '25' }
+      tasks_per_team: { description: 'Tasks each team works through', default: '12' }
+      video_mb: { description: 'Size of each test video in MB', default: '8' }
+
+concurrency:
+  group: deploy # never at the same time as a deploy
+  cancel-in-progress: false
+
+jobs:
+  loadtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      URL: ${{ vars.DEPLOY_URL || 'https://mumbaimaxxing.fofmumbai.com' }}
+      HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Server before the test
+        run: |
+          ssh -o BatchMode=yes "deploy@$HOST" 'echo "CPUs: $(nproc)"; free -m | sed -n 1,2p; df -h /var/lib/mumbaimaxing | tail -1; systemctl show mumbaimaxing -p NRestarts -p MainPID' | tee before.txt
+          date -u '+%Y-%m-%d %H:%M:%S' > started.txt
+
+      - name: Start watching the server
+        run: |
+          # One line a second: app memory (MB), app CPU %, free memory (MB), main process id.
+          nohup ssh -o BatchMode=yes -o ServerAliveInterval=15 "deploy@$HOST" '
+            for i in $(seq 1 2700); do
+              P=$(systemctl show -p MainPID --value mumbaimaxing)
+              echo "$(ps -o rss=,pcpu= -p $P 2>/dev/null | awk "{printf \"%d %s\", \$1/1024, \$2}") $(free -m | awk "/Mem:/{print \$7}") $P"
+              sleep 1
+            done' > samples.txt 2>&1 &
+          echo $! > watcher.pid
+
+      - name: Run the load test
+        env:
+          BASE: ${{ env.URL }}
+          ADMIN_PW: ${{ secrets.LOADTEST_ADMIN_PW }}
+          TEAMS: ${{ inputs.teams }}
+          TASKS_PER_TEAM: ${{ inputs.tasks_per_team }}
+          VIDEO_MB: ${{ inputs.video_mb }}
+        run: node loadtest/live.js
+
+      - name: Server during and after the test
+        if: always()
+        run: |
+          kill $(cat watcher.pid) 2>/dev/null || true
+          echo "--- before"; cat before.txt
+          echo "--- after"
+          ssh -o BatchMode=yes "deploy@$HOST" 'free -m | sed -n 1,2p; df -h /var/lib/mumbaimaxing | tail -1; systemctl show mumbaimaxing -p NRestarts -p MainPID'
+          echo "--- during ($(wc -l < samples.txt) samples, one a second)"
+          awk 'NF>=4 { if ($1>m) m=$1; if ($2>c) c=$2; if (f=="" || $3<f) f=$3; pids[$4]=1 }
+               END { n=0; for (p in pids) n++; printf "app memory peak: %d MB | app CPU peak: %s%% | lowest free memory: %d MB | process ids seen: %d (1 = never restarted)\n", m, c, f, n }' samples.txt
+          echo "--- errors in the server log during the test"
+          ssh -o BatchMode=yes "deploy@$HOST" "sudo -n journalctl -u mumbaimaxing --since '$(cat started.txt) UTC' --no-pager 2>/dev/null | grep -iE 'error|exception|uncaught|killed|out of memory' | sort | uniq -c | sort -rn | head -30 || true"
+          ssh -o BatchMode=yes "deploy@$HOST" "sudo -n journalctl -k --since '$(cat started.txt) UTC' --no-pager 2>/dev/null | grep -i 'out of memory' || true"

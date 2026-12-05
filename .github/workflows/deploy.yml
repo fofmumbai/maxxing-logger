@@ -13,7 +13,7 @@ name: Deploy
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']   # docs-only changes don't need a deploy
+    paths-ignore: ['**.md', 'loadtest/**', '.github/workflows/loadtest.yml']   # docs and the load test don't need a deploy
   workflow_dispatch: {}
 
 concurrency:
