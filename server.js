@@ -176,6 +176,7 @@ function checkinConfig() {
     openedAt: getSetting('checkinOpenedAt', null), // first time it was turned on; no penalties before that
     closedAt: getSetting('checkinClosedAt', null), // when it was turned off; teams still out stop losing points
     openAt: getSetting('checkinOpenAt', null), // scheduled: check-in turns itself on at this time
+    closeAt: getSetting('checkinCloseAt', null), // scheduled: check-in turns itself off at this time (QR screen goes blank)
   };
 }
 // Per team: who has checked in, when the team arrived, minutes late and the points lost.
@@ -839,22 +840,26 @@ app.get('/api/admin/checkin', adminAuth, superOnly, (req, res) => {
   res.json({ ...cfg, serverNow: Date.now(), teams });
 });
 function setCheckinOpen(open, at = Date.now()) {
-  if (open) setSetting('checkinOpenAt', null); // opened (by hand or on schedule): nothing left to schedule
+  setSetting(open ? 'checkinOpenAt' : 'checkinCloseAt', null); // that switch has happened: drop its timer
   if (open === getSetting('checkinOpen', false)) return;
   setSetting('checkinOpen', open);
   if (open) { if (!getSetting('checkinOpenedAt', null)) setSetting('checkinOpenedAt', at); setSetting('checkinClosedAt', null); }
   else setSetting('checkinClosedAt', at);
 }
-// Scheduled check-in: turn it on when the time comes, so players get the scan banner without anyone at the switch.
-function autoOpenCheckin() {
-  const at = getSetting('checkinOpenAt', null);
-  if (!at || Date.now() < at) return;
-  setCheckinOpen(true, at);
-  console.log(`Check-in opened automatically at ${new Date(at).toISOString()}`);
-  toAllTeams('refresh', {});
-  toAdmins('checkin', {});
+// Scheduled check-in: turn it on and off at set times, so nobody has to be at the switch.
+// On: players get the scan banner. Off: the banner goes, the QR screen goes blank, teams still out stop losing points.
+function checkinSchedule() {
+  const now = Date.now();
+  for (const [key, open] of [['checkinOpenAt', true], ['checkinCloseAt', false]]) {
+    const at = getSetting(key, null);
+    if (!at || now < at) continue;
+    setCheckinOpen(open, at);
+    console.log(`Check-in turned ${open ? 'on' : 'off'} automatically at ${new Date(at).toISOString()}`);
+    toAllTeams('refresh', {});
+    toAdmins('checkin', {});
+  }
 }
-setInterval(autoOpenCheckin, 5000);
+setInterval(checkinSchedule, 5000);
 
 app.post('/api/admin/checkin/settings', adminAuth, superOnly, (req, res) => {
   const b = req.body;
@@ -863,6 +868,13 @@ app.post('/api/admin/checkin/settings', adminAuth, superOnly, (req, res) => {
     if (at !== null && (!Number.isFinite(at) || at <= Date.now() || at > 4e12)) return res.status(400).json({ error: 'Pick a time in the future.' });
     if (at !== null && getSetting('checkinOpen', false)) return res.status(400).json({ error: 'Check-in is already open.' });
     setSetting('checkinOpenAt', at);
+  }
+  if (b.closeAt !== undefined) {
+    const at = b.closeAt === null ? null : Number(b.closeAt);
+    if (at !== null && (!Number.isFinite(at) || at <= Date.now() || at > 4e12)) return res.status(400).json({ error: 'Pick a time in the future.' });
+    const openAt = getSetting('checkinOpenAt', null);
+    if (at !== null && openAt && at <= openAt) return res.status(400).json({ error: 'The turn-off time must be after the turn-on time.' });
+    setSetting('checkinCloseAt', at);
   }
   if (typeof b.open === 'boolean') setCheckinOpen(b.open);
   if (b.deadline !== undefined) {
@@ -883,7 +895,9 @@ app.post('/api/admin/checkin/settings', adminAuth, superOnly, (req, res) => {
 app.get('/api/admin/checkin/qr', adminAuth, superOnly, async (req, res) => {
   const now = Date.now(), slot = Math.floor(now / CHECKIN_SLOT_MS);
   const svg = await QRCode.toString(checkinCode(slot), { type: 'svg', margin: 0, errorCorrectionLevel: 'M', color: { dark: '#111111', light: '#ffffff' } });
-  res.json({ svg, serverNow: now, expiresAt: (slot + 1) * CHECKIN_SLOT_MS, open: getSetting('checkinOpen', false) });
+  const open = getSetting('checkinOpen', false);
+  // Closed: no code at all, so the screen stays blank and a photo of an old screen is useless.
+  res.json({ svg: open ? svg : '', serverNow: now, expiresAt: (slot + 1) * CHECKIN_SLOT_MS, open, closeAt: getSetting('checkinCloseAt', null), closedAt: getSetting('checkinClosedAt', null) });
 });
 // Organiser marks a member in (dead phone etc.) or undoes a check-in.
 app.post('/api/admin/checkin/members/:id', adminAuth, superOnly, (req, res) => {
@@ -900,7 +914,7 @@ app.post('/api/admin/checkin/members/:id', adminAuth, superOnly, (req, res) => {
 });
 app.post('/api/admin/checkin/reset', adminAuth, superOnly, (req, res) => {
   db.prepare('DELETE FROM checkins').run();
-  for (const k of ['checkinOpenedAt', 'checkinClosedAt', 'checkinOpenAt']) setSetting(k, null);
+  for (const k of ['checkinOpenedAt', 'checkinClosedAt', 'checkinOpenAt', 'checkinCloseAt']) setSetting(k, null);
   setSetting('checkinOpen', false);
   toAllTeams('refresh', {});
   toAdmins('checkin', {});

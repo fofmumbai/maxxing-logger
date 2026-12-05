@@ -831,7 +831,7 @@ async function viewCheckin() {
           <span class="switch"><input type="checkbox" id="ciOpen" ${d.open ? 'checked' : ''}><span></span></span></label>
         ${d.open ? '' : `<div class="auto-close">
           <div><b>Auto turn on</b><div class="muted small">${d.openAt
-            ? `Check-in turns on at <b>${istTime(d.openAt)} IST</b>${istDayIfNotToday(d.openAt)} · <span data-ci-left="${d.openAt}">${leftText(d.openAt, 'turning on…')}</span>. Players get the scan banner then.`
+            ? `Check-in turns on at <b>${istTime(d.openAt)} IST</b>${istDayIfNotToday(d.openAt)} · <span data-ci-left="${d.openAt}" data-done="turning on…">${leftText(d.openAt, 'turning on…')}</span>. Players get the scan banner then.`
             : 'Set a time and check-in switches on by itself, showing players the scan banner.'}</div></div>
           <div class="auto-row">
             <input class="input sm" type="datetime-local" id="ciOpenAt" value="${toISTInput(d.openAt || nextHourIST())}" aria-label="Auto turn on time (IST)">
@@ -839,6 +839,16 @@ async function viewCheckin() {
             ${d.openAt ? '<button class="btn ghost sm" id="ciOpenAtClear">Clear</button>' : ''}
           </div>
         </div>`}
+        <div class="auto-close">
+          <div><b>Auto turn off</b><div class="muted small">${d.closeAt
+            ? `Check-in turns off at <b>${istTime(d.closeAt)} IST</b>${istDayIfNotToday(d.closeAt)} · <span data-ci-left="${d.closeAt}" data-done="turning off…">${leftText(d.closeAt)}</span>. The QR screen goes blank then.`
+            : 'Set a time and check-in switches off by itself: the scan banner goes and the QR screen goes blank.'}</div></div>
+          <div class="auto-row">
+            <input class="input sm" type="datetime-local" id="ciCloseAt" value="${toISTInput(d.closeAt || (d.openAt ? d.openAt + 3600000 : nextHourIST()))}" aria-label="Auto turn off time (IST)">
+            <button class="btn sm" id="ciCloseAtSet">${d.closeAt ? 'Update' : 'Set timer'}</button>
+            ${d.closeAt ? '<button class="btn ghost sm" id="ciCloseAtClear">Clear</button>' : ''}
+          </div>
+        </div>
       </div>
       <div class="card setting ci-cfg">
         <div class="field"><label for="ciDeadline">Deadline (IST)</label><input class="input" type="time" id="ciDeadline" value="${pad2(dl.hh)}:${pad2(dl.mm)}"></div>
@@ -873,6 +883,15 @@ async function viewCheckin() {
   $('#ciOpenAtClear') && ($('#ciOpenAtClear').onclick = async () => {
     if (await setCheckin({ openAt: null })) { toast('Timer cleared'); render(); }
   });
+  $('#ciCloseAtSet').onclick = async () => {
+    const at = fromISTInput($('#ciCloseAt').value);
+    if (!at) return toast('Pick a date and time', '', 'rejected');
+    if (at <= Date.now()) return toast('Pick a time in the future', '', 'rejected');
+    if (await setCheckin({ closeAt: at })) { toast('Timer set', `Check-in turns off at ${istTime(at)} IST${istDayIfNotToday(at)}.`); render(); }
+  };
+  $('#ciCloseAtClear') && ($('#ciCloseAtClear').onclick = async () => {
+    if (await setCheckin({ closeAt: null })) { toast('Timer cleared'); render(); }
+  });
   $$('[data-ci-mark]').forEach(b => b.onclick = async () => {
     const markIn = b.dataset.in === '0';
     if (!markIn && !await choose('Undo this check-in?', 'They will need to scan again, and their team counts as not in until they do.', [{ label: 'Undo check-in', value: true, kind: 'danger' }])) return;
@@ -884,12 +903,13 @@ async function viewCheckin() {
     await api('/api/admin/checkin/reset', { method: 'POST' }); toast('Check-ins reset'); render();
   };
   clearInterval(ciTick);
-  if (!d.open && d.openAt) ciTick = setInterval(() => { // count down, then show it switched on
+  const nextSwitch = d.open ? d.closeAt : d.openAt;
+  if (nextSwitch) ciTick = setInterval(() => { // count down, then show that it switched
     if (route.name !== 'checkin') return clearInterval(ciTick);
-    $$('[data-ci-left]').forEach(el => { el.textContent = leftText(+el.dataset.ciLeft, 'turning on…'); });
-    if (Date.now() > d.openAt + 6000 && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT') { clearInterval(ciTick); render(); }
+    $$('[data-ci-left]').forEach(el => { el.textContent = leftText(+el.dataset.ciLeft, el.dataset.done); });
+    if (Date.now() > nextSwitch + 6000 && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT') { clearInterval(ciTick); render(); }
   }, 1000);
-  if (d.open) ciTick = setInterval(() => route.name === 'checkin' && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT' && render(), 20000); // penalties grow while teams are out
+  else if (d.open) ciTick = setInterval(() => route.name === 'checkin' && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT' && render(), 20000); // penalties grow while teams are out
 }
 let ciTick = null;
 
@@ -900,12 +920,13 @@ async function viewQr() {
   paint(`<div class="qr-page">
     <a class="qr-exit" href="#/checkin">${icon('arrow-left')}Exit</a>
     <div class="qr-main">
-      <div class="qr-box"><div id="qrSvg" class="qr-svg"></div><div class="qr-closed hidden" id="qrClosed"><b>Check-in is closed</b><span>Turn it on from the Check-in page.</span></div><div class="qr-timer"><i id="qrBar"></i></div></div>
+      <div class="qr-box"><div id="qrSvg" class="qr-svg"></div><div class="qr-closed hidden" id="qrClosed"><b>Check-in is closed</b><span id="qrClosedSub">Turn it on from the Check-in page.</span></div><div class="qr-timer"><i id="qrBar"></i></div></div>
       <div class="qr-side">
         <h1>Scan to <span class="sticker pink">check in</span></h1>
         <p>Open Mumbai Maxxing and tap <b>Scan QR</b> in the blue banner. One scan per team is enough.</p>
         <div class="qr-clock" id="qrClock"></div>
         <div class="qr-dl" id="qrDl"></div>
+        <div class="qr-dl" id="qrCloses"></div>
         <div class="qr-count" id="qrCount"></div>
       </div>
     </div></div>`);
@@ -930,6 +951,8 @@ async function loadQrCode() {
     $('#qrSvg').innerHTML = r.svg;
     $('#qrSvg').classList.toggle('hidden', !r.open);
     $('#qrClosed').classList.toggle('hidden', r.open);
+    $('#qrClosedSub').textContent = r.closedAt ? `Closed at ${fmtTime(r.closedAt)} IST.` : 'Turn it on from the Check-in page.';
+    $('#qrCloses').textContent = r.open && r.closeAt ? `Check-in closes at ${fmtTime(r.closeAt)} IST` : '';
     // Shrink the bar over the code's remaining life, then fetch the next one.
     const left = Math.max(200, r.expiresAt - r.serverNow);
     const bar = $('#qrBar');
