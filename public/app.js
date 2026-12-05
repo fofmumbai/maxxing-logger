@@ -151,8 +151,7 @@ function unreadCount() {
 function checkinUpdate() {
   const c = state?.checkin;
   if (!c?.started) return null;
-  if (c.arrivedAt) return { at: Math.floor(c.arrivedAt / 1000), late: c.lateMin, penalty: c.penalty, by: c.arrivedBy, time: c.arrivedAt, deadline: c.deadline };
-  if (c.closedAt && c.penalty) return { at: Math.floor(c.closedAt / 1000), missed: true, late: c.lateMin, penalty: c.penalty, deadline: c.deadline };
+  if (c.arrivedAt) return { at: Math.floor(c.arrivedAt / 1000), by: c.arrivedBy, time: c.arrivedAt };
   return null;
 }
 
@@ -219,11 +218,9 @@ function renderUpdates() {
   const c = checkinUpdate();
   if (c) items.push({ at: c.at, html: `
     <div class="update card ci-update ${c.at > seen ? 'unread' : ''}">
-      <div class="meta"><b>${icon('pin')}End-of-day check-in</b>${c.penalty ? `<span class="pill st-rejected">−${c.penalty} pts</span>` : '<span class="pill st-approved">On time</span>'}</div>
-      <div>${c.missed
-        ? `Your team didn't check in before check-in closed. That counts as ${c.late} min late.`
-        : `Checked in at <b>${fmtClock(c.time)}</b> by ${esc(c.by || 'a teammate')}. ${c.late ? `That's ${c.late} min after the ${fmtClock(c.deadline)} deadline.` : `Before the ${fmtClock(c.deadline)} deadline.`}`}</div>
-      <div class="muted small">${c.penalty ? `${c.penalty} points taken off your team's score` : 'No points lost'} · ${ago(c.at)}</div>
+      <div class="meta"><b>${icon('pin')}End-of-day check-in</b><span class="pill st-approved">Checked in</span></div>
+      <div>Checked in at <b>${fmtClock(c.time)}</b> by ${esc(c.by || 'a teammate')}.</div>
+      <div class="muted small">${ago(c.at)}</div>
     </div>` });
   items.sort((a, b) => b.at - a.at);
   $('#updateList').innerHTML = items.length ? items.map(i => i.html).join('') : `<div class="empty">No submissions yet. Pick a task and capture it!</div>`;
@@ -1203,23 +1200,15 @@ function renderPerms() {
 // ---------- End-of-day check-in ----------
 // While organisers have check-in open, a banner floats at the top. Each member scans the QR code on the
 // organisers' screen at the venue. It's not a task: it has its own banner and scanner.
-let ciDeadlineTimer = null;
 function renderCheckinBar() {
   const el = $('#checkinBar');
   const c = state?.checkin;
   if (!el) return;
   if (!c?.open) { el.className = 'ci-bar hidden'; el.innerHTML = ''; return; }
-  const late = c.arrivedAt ? c.lateMin : Math.max(0, Math.ceil((now() - c.deadline) / 60000));
-  const pts = late * c.perMinute;
   if (!c.arrivedAt) {
-    // Turn red the moment the deadline passes, not at the next 10-second refresh.
-    clearTimeout(ciDeadlineTimer);
-    if (!late && c.deadline > now()) ciDeadlineTimer = setTimeout(renderCheckinBar, c.deadline - now() + 100);
-    el.className = 'ci-bar todo' + (late ? ' late' : '');
+    el.className = 'ci-bar todo';
     el.innerHTML = `<div class="wrap ci-in"><span class="ci-ic">${icon('pin')}</span>
-      <div class="ci-txt"><b>Check-in is open</b><span>${late
-        ? `${late} min late · your team has lost ${pts} pts so far`
-        : `Be back by ${fmtClock(c.deadline)} · one scan per team at the venue`}</span></div>
+      <div class="ci-txt"><b>Check-in is open</b><span>${c.closeAt ? `Until ${fmtClock(c.closeAt)} · ` : ''}one scan per team at the venue</span></div>
       <button class="btn sm ci-btn" id="ciScan">Scan QR</button></div>`;
     $('#ciScan').onclick = openScanner;
     return;
@@ -1228,10 +1217,8 @@ function renderCheckinBar() {
   el.className = 'ci-bar done';
   const who = c.meAt && c.meAt === c.arrivedAt ? 'you' : esc(c.arrivedBy || 'a teammate');
   el.innerHTML = `<div class="wrap ci-in"><span class="ci-ic">${icon('check')}</span>
-    <div class="ci-txt"><b>Your team is checked in · ${fmtClock(c.arrivedAt)}</b><span>Scanned by ${who} · ${c.lateMin ? `${c.lateMin} min late (−${c.penalty} pts)` : 'on time'}</span></div></div>`;
+    <div class="ci-txt"><b>Your team is checked in · ${fmtClock(c.arrivedAt)}</b><span>Scanned by ${who}</span></div></div>`;
 }
-// Keep the "late by" line ticking while the banner is up.
-setInterval(() => { if (state?.checkin?.open) renderCheckinBar(); }, 10000);
 
 const scan = { stream: null, timer: null, busy: false, detector: null, paused: false };
 function scanMsg(text, kind = '') {

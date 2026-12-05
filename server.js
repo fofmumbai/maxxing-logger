@@ -138,14 +138,15 @@ const scoreSql = `
     (SELECT MAX(s.reviewed_at) FROM submissions s WHERE s.team_id = t.id AND s.status = 'approved') AS last_approved
   FROM teams t`;
 function leaderboard() {
-  return withPenalties(db.prepare(`${scoreSql} ORDER BY t.id`).all())
+  return db.prepare(`${scoreSql} ORDER BY t.id`).all()
     .sort((a, b) => b.points - a.points || (a.last_approved ?? Infinity) - (b.last_approved ?? Infinity) || a.id - b.id)
     .map(({ code, ...r }) => r);
 }
 
 // ---------- End-of-day check-in ----------
 // Organisers show a QR code at the venue that changes every 5 seconds. Each member scans it in the app.
-// A team has arrived as soon as any one member scans; each started minute after the deadline costs points.
+// A team has arrived as soon as any one member scans. Scanning only works while check-in is open
+// (by hand, or between the scheduled on and off times). It doesn't affect points.
 const CHECKIN_SLOT_MS = 5000;
 const CHECKIN_GRACE_SLOTS = 2; // the previous two codes still work (a scan right at the change, slow networks)
 function checkinSecret() {
@@ -163,24 +164,17 @@ function checkinCodeValid(code) {
   if (!crypto.timingSafeEqual(a, b)) return 'wrong';
   return slot <= cur && slot >= cur - CHECKIN_GRACE_SLOTS ? 'ok' : 'expired';
 }
-// Default deadline: 5:00 pm IST today.
-function defaultDeadline() {
-  const ist = new Date(Date.now() + 330 * 60000);
-  return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 17, 0) - 330 * 60000;
-}
 function checkinConfig() {
   return {
     open: getSetting('checkinOpen', false),
-    deadline: getSetting('checkinDeadline', null) ?? defaultDeadline(),
-    perMinute: getSetting('checkinPenalty', 5),
-    openedAt: getSetting('checkinOpenedAt', null), // first time it was turned on; no penalties before that
-    closedAt: getSetting('checkinClosedAt', null), // when it was turned off; teams still out stop losing points
+    openedAt: getSetting('checkinOpenedAt', null), // first time it was turned on
+    closedAt: getSetting('checkinClosedAt', null), // when it was last turned off
     openAt: getSetting('checkinOpenAt', null), // scheduled: check-in turns itself on at this time
     closeAt: getSetting('checkinCloseAt', null), // scheduled: check-in turns itself off at this time (QR screen goes blank)
   };
 }
-// Per team: who has checked in, when the team arrived, minutes late and the points lost.
-function checkinTeams(cfg = checkinConfig()) {
+// Per team: who has checked in and when the team arrived (its first scan).
+function checkinTeams() {
   const members = db.prepare('SELECT id, team_id, name FROM members ORDER BY id').all();
   const scans = new Map(db.prepare('SELECT * FROM checkins').all().map(c => [c.member_id, c]));
   const out = new Map();
@@ -191,30 +185,20 @@ function checkinTeams(cfg = checkinConfig()) {
     t.total++; if (c) t.done++;
     out.set(m.team_id, t);
   }
-  const now = Date.now();
   for (const t of out.values()) {
     const first = t.members.filter(m => m.at).sort((a, b) => a.at - b.at)[0];
     t.arrivedAt = first?.at ?? null;
     t.arrivedBy = first?.name ?? null;
-    const until = t.arrivedAt ?? (cfg.closedAt ?? now);
-    t.lateMin = cfg.openedAt && t.total && until > cfg.deadline ? Math.ceil((until - cfg.deadline) / 60000) : 0;
-    t.penalty = t.lateMin * cfg.perMinute;
-    t.final = !!t.arrivedAt || !!cfg.closedAt; // still counting up while the team is out and check-in is open
   }
   return out;
 }
-// Subtract late penalties from team rows produced by scoreSql.
-function withPenalties(rows) {
-  const ct = checkinTeams();
-  return rows.map(r => { const p = ct.get(r.id)?.penalty || 0; return { ...r, task_points: r.points, penalty: p, points: r.points - p }; });
-}
 function checkinForTeam(teamId, memberId) {
   const cfg = checkinConfig();
-  const t = checkinTeams(cfg).get(teamId) || { members: [], total: 0, done: 0, arrivedAt: null, lateMin: 0, penalty: 0 };
+  const t = checkinTeams().get(teamId) || { members: [], total: 0, done: 0, arrivedAt: null };
   return {
-    open: cfg.open, deadline: cfg.deadline, perMinute: cfg.perMinute, started: !!cfg.openedAt, closedAt: cfg.closedAt,
+    open: cfg.open, closeAt: cfg.open ? cfg.closeAt : null, started: !!cfg.openedAt, closedAt: cfg.closedAt,
     meAt: memberId ? t.members.find(m => m.id === memberId)?.at ?? null : null,
-    done: t.done, total: t.total, arrivedAt: t.arrivedAt, arrivedBy: t.arrivedBy ?? null, lateMin: t.lateMin, penalty: t.penalty,
+    done: t.done, total: t.total, arrivedAt: t.arrivedAt, arrivedBy: t.arrivedBy ?? null,
     members: t.members.map(m => ({ id: m.id, at: m.at })),
   };
 }
@@ -241,7 +225,7 @@ function memberOut(m) {
   };
 }
 function teamState(teamId) {
-  const team = withPenalties(db.prepare(`${scoreSql} WHERE t.id = ?`).all(teamId))[0];
+  const team = db.prepare(`${scoreSql} WHERE t.id = ?`).get(teamId);
   const members = db.prepare(`SELECT ${MEMBER_COLS} FROM members WHERE team_id = ? ORDER BY id`).all(teamId).map(memberOut);
   const tasks = db.prepare('SELECT id, title, description, points, min_photos, min_videos, needs_link, link_label, allow_gallery, opens_at, closes_at FROM tasks ORDER BY sort, id').all();
   const subs = db.prepare(`
@@ -653,7 +637,7 @@ app.post('/api/admin/submissions/:id/review', adminAuth, (req, res) => {
 
 app.get('/api/admin/teams', adminAuth, (req, res) => {
   const sc = teamScope(req, 't.id');
-  const teams = withPenalties(db.prepare(`${scoreSql} WHERE ${sc.sql} ORDER BY t.id`).all(...sc.args));
+  const teams = db.prepare(`${scoreSql} WHERE ${sc.sql} ORDER BY t.id`).all(...sc.args);
   const members = db.prepare(`SELECT ${MEMBER_COLS} FROM members ORDER BY id`).all().map(memberOut);
   const reviewers = req.admin.super ? db.prepare('SELECT at.team_id, a.name FROM admin_teams at JOIN admins a ON a.id = at.admin_id ORDER BY a.name').all() : [];
   teams.forEach(t => {
@@ -834,9 +818,9 @@ app.delete('/api/admin/tasks/:id', adminAuth, superOnly, (req, res) => {
 // ---------- Check-in (super admin) ----------
 app.get('/api/admin/checkin', adminAuth, superOnly, (req, res) => {
   const cfg = checkinConfig();
-  const ct = checkinTeams(cfg);
+  const ct = checkinTeams();
   const teams = db.prepare('SELECT id, name FROM teams ORDER BY id').all()
-    .map(t => ({ ...t, ...(ct.get(t.id) || { members: [], total: 0, done: 0, arrivedAt: null, lateMin: 0, penalty: 0, final: false }) }));
+    .map(t => ({ ...t, ...(ct.get(t.id) || { members: [], total: 0, done: 0, arrivedAt: null }) }));
   res.json({ ...cfg, serverNow: Date.now(), teams });
 });
 function setCheckinOpen(open, at = Date.now()) {
@@ -847,7 +831,7 @@ function setCheckinOpen(open, at = Date.now()) {
   else setSetting('checkinClosedAt', at);
 }
 // Scheduled check-in: turn it on and off at set times, so nobody has to be at the switch.
-// On: players get the scan banner. Off: the banner goes, the QR screen goes blank, teams still out stop losing points.
+// On: players get the scan banner. Off: the banner goes, the QR screen goes blank and nobody can scan.
 function checkinSchedule() {
   const now = Date.now();
   for (const [key, open] of [['checkinOpenAt', true], ['checkinCloseAt', false]]) {
@@ -877,16 +861,6 @@ app.post('/api/admin/checkin/settings', adminAuth, superOnly, (req, res) => {
     setSetting('checkinCloseAt', at);
   }
   if (typeof b.open === 'boolean') setCheckinOpen(b.open);
-  if (b.deadline !== undefined) {
-    const d = Number(b.deadline);
-    if (!Number.isFinite(d) || d < 1.5e12 || d > 4e12) return res.status(400).json({ error: 'Invalid deadline' });
-    setSetting('checkinDeadline', d);
-  }
-  if (b.perMinute !== undefined) {
-    const p = Math.round(Number(b.perMinute));
-    if (!Number.isFinite(p) || p < 0 || p > 1000) return res.status(400).json({ error: 'Points per minute must be 0–1000.' });
-    setSetting('checkinPenalty', p);
-  }
   toAllTeams('refresh', {});
   toAdmins('checkin', {});
   res.json({ ok: true, ...checkinConfig() });

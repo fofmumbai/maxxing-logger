@@ -467,14 +467,12 @@ async function viewQueue() {
 // ---------- Leaderboard ----------
 async function viewBoard() {
   const rows = await api('/api/admin/leaderboard');
-  // Final = points from approved tasks minus the late check-in penalty (ranked by final).
+  // Points from approved tasks.
   paint(`<div class="toolbar"><h2>Leaderboard</h2></div>
     <div class="card lb">
-      <div class="lbhead"><span class="rank"></span><span class="name">Team</span><span class="lbnum">Tasks</span><span class="lbnum">Late</span><span class="lbnum fin">Final</span></div>
+      <div class="lbhead"><span class="rank"></span><span class="name">Team</span><span class="lbnum fin">Points</span></div>
       ${rows.map(r => `
       <a class="lbrow" ${isSuper() || me.teamIds.includes(r.id) ? `href="#/team/${r.id}"` : ''}><span class="rank">${rows.indexOf(r) + 1}</span><span class="name">${esc(r.name)}${isSuper() ? `<span class="lbstat">${r.approved} approved · ${r.pending} to review</span>` : ''}</span>
-        <span class="lbnum" title="Points from approved tasks">${r.task_points}</span>
-        <span class="lbnum ${r.penalty ? 'pen' : 'zero'}" title="Late check-in penalty">${r.penalty ? '−' + r.penalty : '0'}</span>
         <span class="lbnum fin"><span class="pill pts">${r.points}</span></span></a>`).join('')}</div>`);
 }
 
@@ -789,9 +787,7 @@ function driveCard(d) {
 
 // ---------- End-of-day check-in ----------
 // The super admin turns check-in on; players get a banner and scan the QR on the venue screen (#/qr).
-// A team is in as soon as any one member scans; each started minute after the deadline costs points.
-const istParts = ms => { const d = new Date(ms + 330 * 60000); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), hh: d.getUTCHours(), mm: d.getUTCMinutes() }; };
-const pad2 = n => String(n).padStart(2, '0');
+// A team is in as soon as any one member scans. Check-in doesn't affect points.
 const fmtSecs = ms => new Date(ms).toLocaleTimeString('en-IN', { ...IST, hour: 'numeric', minute: '2-digit', second: '2-digit' });
 
 async function setCheckin(body) {
@@ -803,7 +799,7 @@ function bindCheckinToggle() {
   if (!sw) return;
   sw.onchange = async e => {
     const on = e.target.checked;
-    if (await setCheckin({ open: on })) { toast(on ? 'Check-in is open' : 'Check-in closed', on ? 'Players now see the scan banner.' : 'Teams still out stop losing points.'); render(); }
+    if (await setCheckin({ open: on })) { toast(on ? 'Check-in is open' : 'Check-in closed', on ? 'Players now see the scan banner.' : 'The banner is gone and the QR screen is blank.'); render(); }
     else e.target.checked = !on;
   };
 }
@@ -812,13 +808,12 @@ async function viewCheckin() {
   const d = await api('/api/admin/checkin');
   const withMembers = d.teams.filter(t => t.total);
   const inCount = withMembers.filter(t => t.arrivedAt).length;
-  const dl = istParts(d.deadline);
   // Teams still out first (most members missing first), then arrived teams by arrival time.
   const empty = d.teams.filter(t => !t.total);
   const teams = withMembers.sort((a, b) => (!!a.arrivedAt - !!b.arrivedAt) || (a.arrivedAt && b.arrivedAt ? a.arrivedAt - b.arrivedAt : 0) || a.id - b.id);
   const status = t => !t.total ? '<span class="pill">No members</span>'
-    : t.arrivedAt ? (t.lateMin ? `<span class="pill st-rejected">In ${fmtTime(t.arrivedAt)} · ${t.lateMin} min late · −${t.penalty}</span>` : `<span class="pill st-approved">In ${fmtTime(t.arrivedAt)} · on time</span>`)
-      : `<span class="pill st-pending">Not in${t.penalty ? ` · −${t.penalty}${t.final ? '' : ' so far'}` : ''}</span>`;
+    : t.arrivedAt ? `<span class="pill st-approved">In ${fmtTime(t.arrivedAt)}</span>`
+      : '<span class="pill st-pending">Not in</span>';
   paint(`
     <div class="toolbar">
       <h2>Check-in</h2>
@@ -827,7 +822,7 @@ async function viewCheckin() {
     </div>
     <div class="ci-cards">
       <div class="card sub-card">
-        <label class="setting"><div><b>Check-in open</b><div class="muted small">Players get a banner to scan the QR code shown at the venue. Turning it off stops the clock for teams still out.</div></div>
+        <label class="setting"><div><b>Check-in open</b><div class="muted small">Players get a banner to scan the QR code shown at the venue. Turning it off removes the banner and blanks the QR screen.</div></div>
           <span class="switch"><input type="checkbox" id="ciOpen" ${d.open ? 'checked' : ''}><span></span></span></label>
         ${d.open ? '' : `<div class="auto-close">
           <div><b>Auto turn on</b><div class="muted small">${d.openAt
@@ -850,13 +845,8 @@ async function viewCheckin() {
           </div>
         </div>
       </div>
-      <div class="card setting ci-cfg">
-        <div class="field"><label for="ciDeadline">Deadline (IST)</label><input class="input" type="time" id="ciDeadline" value="${pad2(dl.hh)}:${pad2(dl.mm)}"></div>
-        <div class="field"><label for="ciPer">Points lost per minute late</label><input class="input" type="number" id="ciPer" min="0" max="1000" value="${d.perMinute}"></div>
-        <button class="btn sm" id="ciSave">Save</button>
-      </div>
     </div>
-    <p class="muted small" style="margin:4px 0 14px">A team is in as soon as any one member scans. Tap <b>Mark in</b> on any member to check a team in by hand. Each started minute after ${fmtTime(d.deadline)} costs ${d.perMinute} points, taken off the team's score automatically.</p>
+    <p class="muted small" style="margin:4px 0 14px">A team is in as soon as any one member scans. Tap <b>Mark in</b> on any member to check a team in by hand. Scanning only works while check-in is on.</p>
     <div class="ci-list">${teams.map(t => `
       <div class="card ci-team ${t.arrivedAt ? 'in' : ''}">
         <div class="ci-head"><a href="#/team/${t.id}"><b>${esc(t.name)}</b></a>${status(t)}</div>
@@ -867,13 +857,6 @@ async function viewCheckin() {
     ${empty.length ? `<p class="muted small" style="margin:12px 0 0">${empty.length} team${empty.length === 1 ? ' has' : 's have'} no members, so ${empty.length === 1 ? "it isn't" : "they aren't"} counted: ${empty.map(t => esc(t.name)).join(', ')}.</p>` : ''}
     <button class="btn sm danger-ghost" id="ciReset" style="margin-top:18px">${ICON_TRASH}Reset all check-ins</button>`);
   bindCheckinToggle();
-  $('#ciSave').onclick = async () => {
-    const [hh, mm] = $('#ciDeadline').value.split(':').map(Number);
-    if (!Number.isFinite(hh)) return toast('Pick a deadline time', '', 'rejected');
-    const today = istParts(Date.now());
-    const deadline = Date.UTC(today.y, today.m, today.d, hh, mm) - 330 * 60000;
-    if (await setCheckin({ deadline, perMinute: +$('#ciPer').value })) { toast('Saved'); render(); }
-  };
   $('#ciOpenAtSet') && ($('#ciOpenAtSet').onclick = async () => {
     const at = fromISTInput($('#ciOpenAt').value);
     if (!at) return toast('Pick a date and time', '', 'rejected');
@@ -899,7 +882,7 @@ async function viewCheckin() {
     catch (err) { toast('Error', err.message, 'rejected'); }
   });
   $('#ciReset').onclick = async () => {
-    if (!await choose('Reset all check-ins?', 'Clears every scan and late penalty and turns check-in off. Use this after a practice run.', [{ label: 'Reset', value: true, kind: 'danger' }])) return;
+    if (!await choose('Reset all check-ins?', 'Clears every scan and both timers, and turns check-in off. Use this after a practice run.', [{ label: 'Reset', value: true, kind: 'danger' }])) return;
     await api('/api/admin/checkin/reset', { method: 'POST' }); toast('Check-ins reset'); render();
   };
   clearInterval(ciTick);
@@ -909,12 +892,12 @@ async function viewCheckin() {
     $$('[data-ci-left]').forEach(el => { el.textContent = leftText(+el.dataset.ciLeft, el.dataset.done); });
     if (Date.now() > nextSwitch + 6000 && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT') { clearInterval(ciTick); render(); }
   }, 1000);
-  else if (d.open) ciTick = setInterval(() => route.name === 'checkin' && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT' && render(), 20000); // penalties grow while teams are out
+  else if (d.open) ciTick = setInterval(() => route.name === 'checkin' && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT' && render(), 20000); // new scans show up
 }
 let ciTick = null;
 
 // Full-screen page for the venue screen: a QR code that changes every 5 seconds.
-const qr = { timer: null, clock: null, stats: null, off: 0, deadline: 0 };
+const qr = { timer: null, clock: null, stats: null, off: 0 };
 function stopQr() { clearTimeout(qr.timer); clearInterval(qr.clock); clearInterval(qr.stats); clearInterval(ciTick); }
 async function viewQr() {
   paint(`<div class="qr-page">
@@ -925,8 +908,7 @@ async function viewQr() {
         <h1>Scan to <span class="sticker pink">check in</span></h1>
         <p>Open Mumbai Maxxing and tap <b>Scan QR</b> in the blue banner. One scan per team is enough.</p>
         <div class="qr-clock" id="qrClock"></div>
-        <div class="qr-dl" id="qrDl"></div>
-        <div class="qr-dl" id="qrCloses"></div>
+        <div class="qr-dl hidden" id="qrCloses"></div>
         <div class="qr-count" id="qrCount"></div>
       </div>
     </div></div>`);
@@ -934,9 +916,6 @@ async function viewQr() {
   const tickClock = () => {
     const n = Date.now() + qr.off;
     $('#qrClock').textContent = fmtSecs(n);
-    const late = Math.ceil((n - qr.deadline) / 60000);
-    $('#qrDl').className = 'qr-dl' + (n > qr.deadline ? ' late' : '');
-    $('#qrDl').textContent = n > qr.deadline ? `Deadline ${fmtTime(qr.deadline)} · ${late} min late` : `Deadline ${fmtTime(qr.deadline)}`;
   };
   tickClock();
   qr.clock = setInterval(tickClock, 250);
@@ -953,6 +932,7 @@ async function loadQrCode() {
     $('#qrClosed').classList.toggle('hidden', r.open);
     $('#qrClosedSub').textContent = r.closedAt ? `Closed at ${fmtTime(r.closedAt)} IST.` : 'Turn it on from the Check-in page.';
     $('#qrCloses').textContent = r.open && r.closeAt ? `Check-in closes at ${fmtTime(r.closeAt)} IST` : '';
+    $('#qrCloses').classList.toggle('hidden', !(r.open && r.closeAt)); // no empty pill when nothing is scheduled
     // Shrink the bar over the code's remaining life, then fetch the next one.
     const left = Math.max(200, r.expiresAt - r.serverNow);
     const bar = $('#qrBar');
@@ -965,7 +945,6 @@ async function refreshQrStats() {
   if (route.name !== 'qr') return;
   try {
     const d = await api('/api/admin/checkin');
-    qr.deadline = d.deadline;
     const withMembers = d.teams.filter(t => t.total);
     const inCount = withMembers.filter(t => t.arrivedAt).length;
     $('#qrCount').innerHTML = `<b>${inCount}/${withMembers.length}</b> teams in`;
@@ -979,7 +958,7 @@ const nextHourIST = () => Math.ceil(Date.now() / 3600000) * 3600000;
 function leftText(at, done = 'turning off…') {
   const s = Math.max(0, Math.round((at - Date.now()) / 1000));
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
-  return s ? (h ? `${h}h ${m}m left` : m ? `${m}m ${sec}s left` : `${sec}s left`) : done;
+  return s ? (h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : h ? `${h}h ${m}m left` : m ? `${m}m ${sec}s left` : `${sec}s left`) : done;
 }
 
 async function viewSettings() {
