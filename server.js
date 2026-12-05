@@ -175,6 +175,7 @@ function checkinConfig() {
     perMinute: getSetting('checkinPenalty', 5),
     openedAt: getSetting('checkinOpenedAt', null), // first time it was turned on; no penalties before that
     closedAt: getSetting('checkinClosedAt', null), // when it was turned off; teams still out stop losing points
+    openAt: getSetting('checkinOpenAt', null), // scheduled: check-in turns itself on at this time
   };
 }
 // Per team: who has checked in, when the team arrived, minutes late and the points lost.
@@ -837,13 +838,33 @@ app.get('/api/admin/checkin', adminAuth, superOnly, (req, res) => {
     .map(t => ({ ...t, ...(ct.get(t.id) || { members: [], total: 0, done: 0, arrivedAt: null, lateMin: 0, penalty: 0, final: false }) }));
   res.json({ ...cfg, serverNow: Date.now(), teams });
 });
+function setCheckinOpen(open, at = Date.now()) {
+  if (open) setSetting('checkinOpenAt', null); // opened (by hand or on schedule): nothing left to schedule
+  if (open === getSetting('checkinOpen', false)) return;
+  setSetting('checkinOpen', open);
+  if (open) { if (!getSetting('checkinOpenedAt', null)) setSetting('checkinOpenedAt', at); setSetting('checkinClosedAt', null); }
+  else setSetting('checkinClosedAt', at);
+}
+// Scheduled check-in: turn it on when the time comes, so players get the scan banner without anyone at the switch.
+function autoOpenCheckin() {
+  const at = getSetting('checkinOpenAt', null);
+  if (!at || Date.now() < at) return;
+  setCheckinOpen(true, at);
+  console.log(`Check-in opened automatically at ${new Date(at).toISOString()}`);
+  toAllTeams('refresh', {});
+  toAdmins('checkin', {});
+}
+setInterval(autoOpenCheckin, 5000);
+
 app.post('/api/admin/checkin/settings', adminAuth, superOnly, (req, res) => {
   const b = req.body;
-  if (typeof b.open === 'boolean' && b.open !== getSetting('checkinOpen', false)) {
-    setSetting('checkinOpen', b.open);
-    if (b.open) { if (!getSetting('checkinOpenedAt', null)) setSetting('checkinOpenedAt', Date.now()); setSetting('checkinClosedAt', null); }
-    else setSetting('checkinClosedAt', Date.now());
+  if (b.openAt !== undefined) {
+    const at = b.openAt === null ? null : Number(b.openAt);
+    if (at !== null && (!Number.isFinite(at) || at <= Date.now() || at > 4e12)) return res.status(400).json({ error: 'Pick a time in the future.' });
+    if (at !== null && getSetting('checkinOpen', false)) return res.status(400).json({ error: 'Check-in is already open.' });
+    setSetting('checkinOpenAt', at);
   }
+  if (typeof b.open === 'boolean') setCheckinOpen(b.open);
   if (b.deadline !== undefined) {
     const d = Number(b.deadline);
     if (!Number.isFinite(d) || d < 1.5e12 || d > 4e12) return res.status(400).json({ error: 'Invalid deadline' });
@@ -879,7 +900,7 @@ app.post('/api/admin/checkin/members/:id', adminAuth, superOnly, (req, res) => {
 });
 app.post('/api/admin/checkin/reset', adminAuth, superOnly, (req, res) => {
   db.prepare('DELETE FROM checkins').run();
-  for (const k of ['checkinOpenedAt', 'checkinClosedAt']) setSetting(k, null);
+  for (const k of ['checkinOpenedAt', 'checkinClosedAt', 'checkinOpenAt']) setSetting(k, null);
   setSetting('checkinOpen', false);
   toAllTeams('refresh', {});
   toAdmins('checkin', {});

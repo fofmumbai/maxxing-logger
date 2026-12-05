@@ -611,7 +611,7 @@ function linkHtml(sub) {
 }
 function mediaHtml(list) {
   return `<div class="thumbs fixed">${list.map(m => `
-    <div class="thumb" data-view="${esc(m.url)}" data-kind="${m.kind}">
+    <div class="thumb" data-view="${esc(m.url)}" data-kind="${m.kind}" data-taken="${m.capturedAt || ''}" data-uploaded="${m.uploadedAt || ''}">
       ${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.1" muted playsinline preload="metadata"></video><span class="tag">${icon('play')}Video</span>` : `<img src="${esc(m.url)}" loading="lazy" alt="">`}
     </div>`).join('')}</div>`;
 }
@@ -1046,7 +1046,12 @@ document.addEventListener('click', e => {
     const url = v.dataset.view;
     const lb = document.createElement('div');
     lb.className = 'lightbox';
-    lb.innerHTML = (v.dataset.kind === 'video' ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img src="${esc(url)}" alt="">`) + `<button class="btn sm close">Close</button>`;
+    // When this photo/video was taken and when it reached the organisers.
+    const fmtWhen = ms => new Date(ms).toLocaleString('en-IN', { ...IST_TZ, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + ' IST';
+    const taken = +v.dataset.taken, uploaded = +v.dataset.uploaded;
+    const cap = [taken ? `<span>${icon('clock')}Taken ${fmtWhen(taken)}</span>` : '', uploaded ? `<span>${icon('check')}Uploaded ${fmtWhen(uploaded)}</span>` : ''].join('');
+    if (cap) lb.style.gridTemplateRows = 'auto 1fr';
+    lb.innerHTML = (cap ? `<div class="lb-cap">${cap}</div>` : '') + (v.dataset.kind === 'video' ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img src="${esc(url)}" alt="">`) + `<button class="btn sm close">Close</button>`;
     lb.onclick = ev => { if (ev.target === lb || ev.target.classList.contains('close')) lb.remove(); };
     document.body.appendChild(lb);
     return;

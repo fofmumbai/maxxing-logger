@@ -44,6 +44,59 @@ function toast(title, body = '', kind = '') {
   while (host.children.length > TOAST_MAX) host.firstElementChild.remove();
   setTimeout(() => el.remove(), 4000);
 }
+// ---------- Media viewer ----------
+// ‹ › buttons, arrow keys and swipes move between the files of one submission; Esc or Close shuts it.
+function openLightbox(tiles, start = 0) {
+  let i = start;
+  const lb = document.createElement('div');
+  lb.className = 'lightbox';
+  lb.style.gridTemplateRows = 'auto 1fr';
+  const many = tiles.length > 1;
+  const capInfo = t => {
+    let cap = {};
+    try { cap = JSON.parse(t.dataset.cap || '{}'); } catch {}
+    return [
+      many ? `<span class="lb-count">${i + 1} / ${tiles.length}</span>` : '',
+      cap.g ? `<span>${icon('image')}Uploaded from the phone gallery (not captured live)</span>` : '',
+      cap.t ? `<span>${icon('clock')}${cap.g ? 'File date' : 'Taken'} ${fmtDateTime(cap.t)}</span>` : `<span>${icon('clock')}Capture time unknown</span>`,
+      cap.lat != null
+        ? `<span>${icon('pin')}${coords(cap)} · ±${Math.round(cap.acc || 0)} m · <a href="${mapsUrl(cap)}" target="_blank" rel="noopener">Open in Google Maps</a></span>`
+        : `<span>${icon('pin')}No location shared</span>`,
+      cap.u ? `<span class="muted">Uploaded ${fmtDateTime(cap.u)}</span>` : '',
+    ].join('');
+  };
+  const show = n => {
+    i = (n + tiles.length) % tiles.length; // wraps around at both ends
+    const t = tiles[i];
+    lb.innerHTML = `<div class="lb-cap">${capInfo(t)}</div>`
+      + (t.dataset.kind === 'video' ? `<video src="${esc(t.dataset.view)}" controls autoplay playsinline></video>` : `<img src="${esc(t.dataset.view)}" alt="">`)
+      + (many ? `<button class="lb-nav prev" data-nav="-1" aria-label="Previous file">${icon('chevron-left')}</button><button class="lb-nav next" data-nav="1" aria-label="Next file">${icon('chevron-right')}</button>` : '')
+      + `<div class="close" style="display:flex; gap:8px">${t.dataset.drive ? `<a class="btn sm" style="background:var(--white); color:var(--ink)" href="${esc(t.dataset.drive)}" target="_blank" rel="noopener">Open in Drive</a>` : ''}<a class="btn sm lime" href="${esc(t.dataset.view)}" download>Download</a><button class="btn sm" data-close>Close</button></div>`;
+  };
+  const close = () => { lb.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = e => {
+    if (e.key === 'Escape') close();
+    else if (many && e.key === 'ArrowRight') show(i + 1);
+    else if (many && e.key === 'ArrowLeft') show(i - 1);
+  };
+  lb.onclick = ev => {
+    const nav = ev.target.closest('[data-nav]');
+    if (nav) return show(i + +nav.dataset.nav);
+    if (ev.target === lb || ev.target.closest('[data-close]')) close();
+  };
+  let x0 = null;
+  lb.addEventListener('touchstart', e => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+  lb.addEventListener('touchend', e => {
+    if (x0 == null || !many) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 50) show(i + (dx < 0 ? 1 : -1));
+    x0 = null;
+  });
+  document.addEventListener('keydown', onKey);
+  show(start);
+  document.body.appendChild(lb);
+}
+
 function ago(ts) {
   if (!ts) return '';
   const s = Math.max(0, Date.now() / 1000 - ts);
@@ -157,9 +210,13 @@ function captureLine(s) {
   const located = s.media.filter(m => m.lat != null);
   const first = located[0];
   const taken = s.media.find(m => m.capturedAt)?.capturedAt;
-  if (!first) return `<div class="cap none">${icon('pin')}No location shared${taken ? ` · taken ${fmtTime(taken)} IST` : ''}</div>`;
+  // When the last file reached the server, next to when the first was taken.
+  const uploaded = Math.max(0, ...s.media.map(m => m.uploadedAt || 0)) || null;
+  const times = [taken ? `taken ${fmtTime(taken)}` : '', uploaded ? `uploaded ${fmtTime(uploaded)}` : ''].filter(Boolean).join(' · ');
+  const when = times ? ` · ${times} IST` : '';
+  if (!first) return `<div class="cap none">${icon('pin')}No location shared${when}</div>`;
   const partial = located.length < s.media.length ? ` · ${located.length}/${s.media.length} files located` : '';
-  return `<div class="cap">${icon('pin')}<a href="${mapsUrl(first)}" target="_blank" rel="noopener">${coords(first)}</a> <span class="muted">±${Math.round(first.accuracy || 0)} m${taken ? ` · taken ${fmtTime(taken)} IST` : ''}${partial}</span></div>`;
+  return `<div class="cap">${icon('pin')}<a href="${mapsUrl(first)}" target="_blank" rel="noopener">${coords(first)}</a> <span class="muted">±${Math.round(first.accuracy || 0)} m${when}${partial}</span></div>`;
 }
 
 function mediaTile(m) {
@@ -769,8 +826,20 @@ async function viewCheckin() {
       <a class="btn sm" href="#/qr">${icon('arrow-right')}Open QR screen</a>
     </div>
     <div class="ci-cards">
-      <label class="card setting"><div><b>Check-in open</b><div class="muted small">Players get a banner to scan the QR code shown at the venue. Turning it off stops the clock for teams still out.</div></div>
-        <span class="switch"><input type="checkbox" id="ciOpen" ${d.open ? 'checked' : ''}><span></span></span></label>
+      <div class="card sub-card">
+        <label class="setting"><div><b>Check-in open</b><div class="muted small">Players get a banner to scan the QR code shown at the venue. Turning it off stops the clock for teams still out.</div></div>
+          <span class="switch"><input type="checkbox" id="ciOpen" ${d.open ? 'checked' : ''}><span></span></span></label>
+        ${d.open ? '' : `<div class="auto-close">
+          <div><b>Auto turn on</b><div class="muted small">${d.openAt
+            ? `Check-in turns on at <b>${istTime(d.openAt)} IST</b>${istDayIfNotToday(d.openAt)} · <span data-ci-left="${d.openAt}">${leftText(d.openAt, 'turning on…')}</span>. Players get the scan banner then.`
+            : 'Set a time and check-in switches on by itself, showing players the scan banner.'}</div></div>
+          <div class="auto-row">
+            <input class="input sm" type="datetime-local" id="ciOpenAt" value="${toISTInput(d.openAt || nextHourIST())}" aria-label="Auto turn on time (IST)">
+            <button class="btn sm" id="ciOpenAtSet">${d.openAt ? 'Update' : 'Set timer'}</button>
+            ${d.openAt ? '<button class="btn ghost sm" id="ciOpenAtClear">Clear</button>' : ''}
+          </div>
+        </div>`}
+      </div>
       <div class="card setting ci-cfg">
         <div class="field"><label for="ciDeadline">Deadline (IST)</label><input class="input" type="time" id="ciDeadline" value="${pad2(dl.hh)}:${pad2(dl.mm)}"></div>
         <div class="field"><label for="ciPer">Points lost per minute late</label><input class="input" type="number" id="ciPer" min="0" max="1000" value="${d.perMinute}"></div>
@@ -795,6 +864,15 @@ async function viewCheckin() {
     const deadline = Date.UTC(today.y, today.m, today.d, hh, mm) - 330 * 60000;
     if (await setCheckin({ deadline, perMinute: +$('#ciPer').value })) { toast('Saved'); render(); }
   };
+  $('#ciOpenAtSet') && ($('#ciOpenAtSet').onclick = async () => {
+    const at = fromISTInput($('#ciOpenAt').value);
+    if (!at) return toast('Pick a date and time', '', 'rejected');
+    if (at <= Date.now()) return toast('Pick a time in the future', '', 'rejected');
+    if (await setCheckin({ openAt: at })) { toast('Timer set', `Check-in turns on at ${istTime(at)} IST${istDayIfNotToday(at)}.`); render(); }
+  });
+  $('#ciOpenAtClear') && ($('#ciOpenAtClear').onclick = async () => {
+    if (await setCheckin({ openAt: null })) { toast('Timer cleared'); render(); }
+  });
   $$('[data-ci-mark]').forEach(b => b.onclick = async () => {
     const markIn = b.dataset.in === '0';
     if (!markIn && !await choose('Undo this check-in?', 'They will need to scan again, and their team counts as not in until they do.', [{ label: 'Undo check-in', value: true, kind: 'danger' }])) return;
@@ -806,6 +884,11 @@ async function viewCheckin() {
     await api('/api/admin/checkin/reset', { method: 'POST' }); toast('Check-ins reset'); render();
   };
   clearInterval(ciTick);
+  if (!d.open && d.openAt) ciTick = setInterval(() => { // count down, then show it switched on
+    if (route.name !== 'checkin') return clearInterval(ciTick);
+    $$('[data-ci-left]').forEach(el => { el.textContent = leftText(+el.dataset.ciLeft, 'turning on…'); });
+    if (Date.now() > d.openAt + 6000 && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT') { clearInterval(ciTick); render(); }
+  }, 1000);
   if (d.open) ciTick = setInterval(() => route.name === 'checkin' && !document.querySelector('.dlg-scrim') && document.activeElement?.tagName !== 'INPUT' && render(), 20000); // penalties grow while teams are out
 }
 let ciTick = null;
@@ -870,10 +953,10 @@ async function refreshQrStats() {
 let settingsTick = null;
 const istDayIfNotToday = ms => { const d = new Date(ms).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }); return d === new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }) ? '' : ', ' + d; };
 const nextHourIST = () => Math.ceil(Date.now() / 3600000) * 3600000;
-function leftText(at) {
+function leftText(at, done = 'turning off…') {
   const s = Math.max(0, Math.round((at - Date.now()) / 1000));
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
-  return s ? (h ? `${h}h ${m}m left` : m ? `${m}m ${sec}s left` : `${sec}s left`) : 'turning off…';
+  return s ? (h ? `${h}h ${m}m left` : m ? `${m}m ${sec}s left` : `${sec}s left`) : done;
 }
 
 async function viewSettings() {
@@ -984,23 +1067,9 @@ document.addEventListener('click', async e => {
   }
   const v = e.target.closest('[data-view]');
   if (v) {
-    const lb = document.createElement('div');
-    lb.className = 'lightbox';
-    let cap = {};
-    try { cap = JSON.parse(v.dataset.cap || '{}'); } catch {}
-    const info = [
-      cap.g ? `<span>${icon('image')}Uploaded from the phone gallery (not captured live)</span>` : '',
-      cap.t ? `<span>${icon('clock')}${cap.g ? 'File date' : 'Taken'} ${fmtDateTime(cap.t)}</span>` : `<span>${icon('clock')}Capture time unknown</span>`,
-      cap.lat != null
-        ? `<span>${icon('pin')}${coords(cap)} · ±${Math.round(cap.acc || 0)} m · <a href="${mapsUrl(cap)}" target="_blank" rel="noopener">Open in Google Maps</a></span>`
-        : `<span>${icon('pin')}No location shared</span>`,
-      cap.u ? `<span class="muted">Uploaded ${fmtDateTime(cap.u)}</span>` : '',
-    ].join('');
-    lb.innerHTML = `<div class="lb-cap">${info}</div>` + (v.dataset.kind === 'video' ? `<video src="${esc(v.dataset.view)}" controls autoplay playsinline></video>` : `<img src="${esc(v.dataset.view)}" alt="">`)
-      + `<div class="close" style="display:flex; gap:8px">${v.dataset.drive ? `<a class="btn sm" style="background:var(--white); color:var(--ink)" href="${esc(v.dataset.drive)}" target="_blank" rel="noopener">Open in Drive</a>` : ''}<a class="btn sm lime" href="${esc(v.dataset.view)}" download>Download</a><button class="btn sm">Close</button></div>`;
-    lb.onclick = ev => { if (ev.target === lb || ev.target.tagName === 'BUTTON') lb.remove(); };
-    lb.style.gridTemplateRows = 'auto 1fr';
-    document.body.appendChild(lb);
+    // Step through every file of the same submission (photos and videos), not just the one tapped.
+    const tiles = v.closest('.media') ? [...v.closest('.media').querySelectorAll('[data-view]')] : [v];
+    openLightbox(tiles, Math.max(0, tiles.indexOf(v)));
     return;
   }
   const ch = e.target.closest('[data-change]');

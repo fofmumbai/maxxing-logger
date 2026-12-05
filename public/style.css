@@ -122,6 +122,16 @@ select.input {
 .lightbox { position: fixed; inset: 0; background: rgba(10,10,10,.92); z-index: 90; display: grid; place-items: center; padding: 16px; }
 .lightbox img, .lightbox video { max-height: 88vh; max-width: 100%; border-radius: 12px; }
 .lightbox .close { position: absolute; top: calc(12px + var(--safe-t)); right: 12px; }
+.lb-nav {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 52px; height: 52px; border-radius: 50%;
+  display: grid; place-items: center; border: 0; cursor: pointer;
+  background: rgba(255,255,255,.16); color: #fff; backdrop-filter: blur(6px);
+}
+.lb-nav:hover { background: rgba(255,255,255,.3); }
+.lb-nav.prev { left: 16px; } .lb-nav.next { right: 16px; }
+.lb-nav svg { width: 28px; height: 28px; }
+.lb-count { font-weight: 700; }
+.lightbox .lb-cap { color: #fff; font-size: 14px; display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; align-self: end; padding: 56px 8px 10px; text-align: center; }
 
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
