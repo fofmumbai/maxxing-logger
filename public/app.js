@@ -55,8 +55,12 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 // ---------- API ----------
 async function api(path, opts = {}) {
   const sentWith = token;
+  // opts.timeout: give up on a hanging request (a weak signal) instead of waiting forever.
+  const ctl = opts.timeout ? new AbortController() : null;
+  if (ctl) setTimeout(() => ctl.abort(), opts.timeout);
   const res = await fetch(path, {
     ...opts,
+    ...(ctl ? { signal: ctl.signal } : {}),
     headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}), ...opts.headers },
   });
   const data = await res.json().catch(() => ({}));
@@ -196,7 +200,7 @@ function render() {
       <span class="ic ${status}">${(status === 'todo' || status === 'rejected') && taskWindow(t).state === 'upcoming' ? icon('lock') : STATUS_ICON[status]}</span>
       <div>
         <h3>${esc(t.title)}</h3>
-        <div class="sub ${status}">#${tasks.indexOf(t) + 1}${status === 'todo' ? '' : ' · ' + STATUS_LABEL[status]}<span class="req-chips">${reqChips(t)}</span>${savedDraft(t.id) && (status === 'todo' || status === 'rejected') ? `<span class="draft-chip">${icon('note')}Draft saved</span>` : ''}</div>
+        <div class="sub ${status}">#${tasks.indexOf(t) + 1}${status === 'todo' ? '' : ' · ' + STATUS_LABEL[status]}<span class="req-chips">${reqChips(t)}</span>${status === 'todo' || status === 'rejected' ? localCounts[t.id] ? `<span class="draft-chip warn">${icon('note')}${localCounts[t.id]} not uploaded</span>` : savedDraft(t.id) ? `<span class="draft-chip">${icon('note')}Draft saved</span>` : '' : ''}</div>
         ${schedLine(t, status)}
       </div>
       <span class="pill pts">+${t.points}</span>
@@ -287,6 +291,7 @@ function openTask(id) {
       state: 'done', progress: 1, uploadId: it.id, saved: true,
     }));
   }
+  const fresh = openTaskId !== id;
   openTaskId = id;
   renderSheet();
   if (restore) {
@@ -294,6 +299,8 @@ function openTask(id) {
     if ($('#linkInput')) { $('#linkInput').value = restore.link; refreshReq(); }
     updateSendBtn();
   }
+  // Plus anything that never made it to the server (kept on this phone).
+  if (fresh && canDraft(id)) restoreLocal(id, !!restore);
 }
 async function closeSheet(force = false) {
   if (sending && !force) return;
@@ -316,6 +323,9 @@ async function closeSheet(force = false) {
     if (choice === 'save') return saveDraft(taskId);
     if (hadSaved) api('/api/drafts/' + taskId, { method: 'DELETE' }).catch(() => {});
     state.drafts = (state.drafts || []).filter(d => d.taskId !== taskId);
+    // Discarded: forget what this phone kept for the task too.
+    localNote.del(taskId);
+    localMine(taskId).then(rs => Promise.all(rs.map(r => localDel(r.id)))).then(refreshLocal);
   }
   clearDraft();
   shutSheet();
@@ -324,42 +334,108 @@ function shutSheet() {
   openTaskId = null;
   $('#sheetHost').innerHTML = '';
   document.body.style.overflow = '';
-  if (state) render();
+  if (state) { render(); refreshLocal(); }
 }
 
-// Keep this task's captures, note and link on the server so the player can finish it later.
+// Save for later never waits on the network. Files already uploaded go into the server draft; the rest
+// stay on this phone (IndexedDB) and upload when the task is opened again. Works offline too.
 async function saveDraft(taskId) {
-  draft.filter(d => d.state === 'error').forEach(requeue);
-  sending = true;
-  lockSheet(true);
-  pump();
-  while (draft.some(d => d.state === 'queued' || d.state === 'uploading')) await new Promise(r => setTimeout(r, 250));
-  sending = false;
-  if (draft.some(d => d.state === 'error')) {
-    lockSheet(false); updateSendBtn();
-    return toast("Couldn't save", 'Some uploads failed. Check your connection, then try again.', 'rejected');
+  const note = $('#noteInput')?.value || '', link = $('#linkInput')?.value || '';
+  const up = draft.filter(d => d.state === 'done');
+  const onPhone = draft.length - up.length;
+  const hadSaved = !!savedDraft(taskId);
+  let serverOk = true;
+  if (up.length || note.trim() || link.trim() || hadSaved) {
+    sending = true; lockSheet(true);
+    try {
+      const r = await api('/api/drafts/' + taskId, { method: 'PUT', timeout: 10000, body: JSON.stringify({ upload_ids: up.map(d => d.uploadId), note, link }) });
+      state.drafts = r.drafts;
+    } catch { serverOk = false; }
+    sending = false;
   }
-  try {
-    const r = await api('/api/drafts/' + taskId, { method: 'PUT', body: JSON.stringify({
-      upload_ids: draft.map(d => d.uploadId), note: $('#noteInput')?.value || '', link: $('#linkInput')?.value || '' }) });
-    state.drafts = r.drafts;
-    clearDraft(false);
-    shutSheet();
-    toast('Saved for later', 'Open the task again to finish and send it.');
-  } catch (err) {
-    lockSheet(false); updateSendBtn();
-    toast("Couldn't save", err.message, 'rejected');
-  }
+  if (serverOk) { up.forEach(d => localDel(d.localId)); localNote.del(taskId); }
+  else localNote.set(taskId, { note, link }); // offline: everything, note included, stays on the phone
+  clearDraft(false, true);
+  shutSheet();
+  toast('Saved for later', !serverOk ? "You're offline, so it's saved on this phone. Open the task again when you're back online to finish."
+    : onPhone ? `${onPhone} ${onPhone === 1 ? "item hasn't" : "items haven't"} uploaded yet. Saved on this phone: open the task again to finish uploading.`
+    : 'Open the task again to finish and send it.');
 }
 // discardOnServer=false after a successful send (files now belong to the submission).
-function clearDraft(discardOnServer = true) {
+// keepLocal=true when saving for later: unsent files stay in the phone's store.
+function clearDraft(discardOnServer = true, keepLocal = false) {
   draft.forEach(d => {
     d.removed = true;
     d.xhr?.abort();
     if (discardOnServer && d.uploadId) api('/api/uploads/' + d.uploadId, { method: 'DELETE' }).catch(() => {});
+    if (!keepLocal) localDel(d.localId);
     if (d.url.startsWith('blob:')) URL.revokeObjectURL(d.url);
   });
   draft = [];
+}
+
+// ---------- Captures kept on this phone ----------
+// Every capture is written to IndexedDB the moment it's taken and removed once it's sent, saved to the
+// server draft, removed or discarded. So a dropped connection, Save for later while offline, or the app
+// being closed never loses a photo: it uploads the next time the task is opened.
+let localDbP = null;
+const localDb = () => localDbP ||= new Promise((res, rej) => {
+  const r = indexedDB.open('mm-captures', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'id' });
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+async function localTx(mode, fn) {
+  const db = await localDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('items', mode);
+    const req = fn(tx.objectStore('items'));
+    tx.oncomplete = () => res(req?.result);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+const localPut = rec => localTx('readwrite', s => s.put(rec)).catch(() => {});
+const localDel = id => id ? localTx('readwrite', s => s.delete(id)).catch(() => {}) : Promise.resolve();
+const localAll = () => localTx('readonly', s => s.getAll()).catch(() => []);
+const localMine = async taskId => (await localAll()).filter(r => r.memberId === state?.me?.id && (taskId == null || r.taskId === taskId));
+// Note and link typed on a task whose server save failed (offline).
+const localNote = {
+  key: taskId => `mm_note_${state?.me?.id}_${taskId}`,
+  get(taskId) { try { return JSON.parse(localStorage.getItem(this.key(taskId))); } catch { return null; } },
+  set(taskId, v) { try { localStorage.setItem(this.key(taskId), JSON.stringify(v)); } catch {} },
+  del(taskId) { try { localStorage.removeItem(this.key(taskId)); } catch {} },
+};
+// How many unsent captures each task has on this phone (for the task list).
+let localCounts = {};
+async function refreshLocal() {
+  if (!state?.me) return;
+  const all = await localAll();
+  const counts = {};
+  for (const r of all) {
+    // Tidy up: other members' leftovers after 3 days, and tasks that can no longer be sent.
+    if (r.memberId !== state.me.id) { if (Date.now() - r.at > 3 * 864e5) localDel(r.id); continue; }
+    if (!state.tasks.some(t => t.id === r.taskId) || !canDraft(r.taskId)) { localDel(r.id); continue; }
+    counts[r.taskId] = (counts[r.taskId] || 0) + 1;
+  }
+  const changed = JSON.stringify(counts) !== JSON.stringify(localCounts);
+  localCounts = counts;
+  if (changed && !openTaskId) render();
+}
+// Put this task's unsent captures (and any note saved offline) back in the open sheet, then upload them.
+async function restoreLocal(taskId, hasServerDraft) {
+  const recs = (await localMine(taskId)).sort((a, b) => a.at - b.at);
+  if (openTaskId !== taskId) return;
+  const ln = !hasServerDraft && localNote.get(taskId);
+  if (ln) {
+    if ($('#noteInput') && !$('#noteInput').value) $('#noteInput').value = ln.note || '';
+    if ($('#linkInput') && !$('#linkInput').value) { $('#linkInput').value = ln.link || ''; refreshReq(); }
+  }
+  const fresh = recs.filter(r => r.file && !draft.some(d => d.localId === r.id)).slice(0, Math.max(0, MAX_ITEMS - draft.length));
+  if (!fresh.length) return updateSendBtn();
+  fresh.forEach(r => draft.push({ key: ++keySeq, localId: r.id, file: r.file, url: URL.createObjectURL(r.file), kind: r.kind,
+    duration: r.duration, meta: r.meta, source: r.source, state: 'queued', progress: 0 }));
+  renderSheet();
+  pump();
 }
 
 // ---------- Background uploads ----------
@@ -389,15 +465,20 @@ function requeue(d) { d.state = 'queued'; d.progress = 0; d.tries = 0; d.retryAt
 function resumeUploads() {
   if (!draft.length) return;
   draft.forEach(d => {
-    if (d.state === 'queued') d.retryAt = 0;
+    if (d.state === 'queued') { d.retryAt = 0; d.offline = false; paintItem(d); }
     else if (d.state === 'error' && d.retryable) requeue(d);
   });
   pump();
 }
 window.addEventListener('online', resumeUploads);
+window.addEventListener('offline', () => updateSendBtn());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeUploads(); });
+// No internet: park the item without using up a retry; the 'online' event starts it again.
+function waitForNet(d) { d.state = 'queued'; d.progress = 0; d.offline = true; d.retryAt = Infinity; paintItem(d); updateSendBtn(); }
 
 function uploadItem(d) {
+  if (!navigator.onLine) return waitForNet(d);
+  d.offline = false;
   d.state = 'uploading'; d.progress = 0; d.error = ''; d.retryAt = 0;
   paintItem(d);
   const fd = new FormData();
@@ -422,6 +503,7 @@ function uploadItem(d) {
     if (d.removed) { if (ok && data.id) api('/api/uploads/' + data.id, { method: 'DELETE' }).catch(() => {}); return; }
     d.retryable = retryable;
     if (ok) { d.state = 'done'; d.uploadId = data.id; d.progress = 1; d.tries = 0; }
+    else if (retryable && !navigator.onLine) { waitForNet(d); return pump(); }
     else if (retryable && (d.tries = (d.tries || 0) + 1) <= RETRY_DELAYS.length) {
       const wait = RETRY_DELAYS[d.tries - 1];
       d.state = 'queued'; d.progress = 0; d.retryAt = Date.now() + wait;
@@ -449,7 +531,7 @@ function overlayHtml(d) {
   if (d.state === 'done') return `<span class="ok" aria-label="Uploaded">${icon('check')}</span>`;
   if (d.state === 'error') return `<button class="up err" data-retry="${d.key}"><b>!</b><span>Tap to retry</span></button>`;
   const pct = Math.round((d.progress || 0) * 100);
-  const waiting = d.retryAt ? 'Retrying…' : 'Waiting…';
+  const waiting = d.offline ? 'No internet' : d.retryAt ? 'Retrying…' : 'Waiting…';
   return `<div class="up"><b>${d.state === 'queued' ? waiting : pct >= 100 ? 'Saving…' : pct + '%'}</b><span class="upline"><i style="width:${pct}%"></i></span></div>`;
 }
 function paintItem(d) {
@@ -472,7 +554,8 @@ function updateSendBtn() {
   if (!n) { btn.innerHTML = 'Send for review'; return; }
   const label = sending ? (done < n ? `Finishing uploads… ${pct}%` : 'Submitting…') : `Send ${n} item${n > 1 ? 's' : ''} for review`;
   const retrying = draft.some(d => d.state === 'queued' && d.retryAt);
-  const sub = failed ? `${failed} failed, tap to retry` : retrying ? 'Connection dropped, retrying…' : done < n ? `Uploading ${done}/${n} · ${pct}%` : `All ${n} uploaded`;
+  const offline = done < n && (!navigator.onLine || draft.some(d => d.offline));
+  const sub = offline ? "No internet · uploads continue when you're back online" : failed ? `${failed} failed, tap to retry` : retrying ? 'Connection dropped, retrying…' : done < n ? `Uploading ${done}/${n} · ${pct}%` : `All ${n} uploaded`;
   btn.innerHTML = `<span style="display:grid; gap:6px; width:100%; justify-items:center">${label}<span class="small" style="font-weight:400">${sub}</span>${done < n ? `<span class="upbar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
 }
 
@@ -684,6 +767,7 @@ function renderSheet() {
     if (i < 0) return;
     const [d] = draft.splice(i, 1);
     d.removed = true; d.xhr?.abort();
+    localDel(d.localId);
     if (d.uploadId) api('/api/uploads/' + d.uploadId, { method: 'DELETE' }).catch(() => {});
     URL.revokeObjectURL(d.url);
     renderSheet(); pump();
@@ -823,7 +907,9 @@ function updateCamUi() {
 
 function addCapture(blob, kind, ext, duration = 0, meta = captureMeta(), source = 'camera') {
   const file = new File([blob], `${kind}-${Date.now()}.${ext}`, { type: blob.type, lastModified: Date.now() });
-  draft.push({ key: ++keySeq, file, url: URL.createObjectURL(file), kind, duration, meta, source, state: 'queued', progress: 0 });
+  const localId = `${state.me.id}-${Date.now()}-${++keySeq}`;
+  draft.push({ key: ++keySeq, localId, file, url: URL.createObjectURL(file), kind, duration, meta, source, state: 'queued', progress: 0 });
+  if (openTaskId) localPut({ id: localId, memberId: state.me.id, taskId: openTaskId, file, kind, duration, meta, source, at: Date.now() });
   pump();
   navigator.vibrate?.(30);
   updateCamUi();
@@ -994,12 +1080,15 @@ document.addEventListener('visibilitychange', () => {
 async function send() {
   const task = state.tasks.find(x => x.id === openTaskId);
   if (sending || !task || !reqStatus(task).ok) return;
+  const offlineMsg = () => toast("You're offline", "Your photos and videos are safe here. They'll upload when you're back online, then tap Send. Or close the task and Save for later.", 'rejected');
+  if (!navigator.onLine) return offlineMsg();
   draft.filter(d => d.state === 'error').forEach(requeue);
   sending = true;
   lockSheet(true);
   pump();
-  // Wait for background uploads to finish.
-  while (draft.some(d => d.state === 'queued' || d.state === 'uploading')) await new Promise(r => setTimeout(r, 250));
+  // Wait for background uploads to finish (but not for a connection that's gone).
+  while (draft.some(d => (d.state === 'queued' && !d.offline) || d.state === 'uploading')) await new Promise(r => setTimeout(r, 250));
+  if (draft.some(d => d.offline)) { sending = false; lockSheet(false); updateSendBtn(); return offlineMsg(); }
   if (draft.some(d => d.state === 'error')) {
     sending = false; lockSheet(false); updateSendBtn();
     return toast('Some uploads failed', 'Check your connection, then tap the red items to retry.', 'rejected');
@@ -1011,6 +1100,7 @@ async function send() {
     await api('/api/submissions', { method: 'POST', body: JSON.stringify({ task_id: taskId, note: $('#noteInput')?.value || '', link: $('#linkInput')?.value || '', upload_ids: draft.map(d => d.uploadId) }) });
     sending = false;
     clearDraft(false);
+    localNote.del(taskId);
     showDone(taskId, items);
     load();
   } catch (err) {
@@ -1422,7 +1512,7 @@ function closePerms() {
 }
 
 async function load() {
-  try { const t0 = Date.now(); state = await api('/api/me'); clockOffset = state.serverNow ? state.serverNow - (t0 + Date.now()) / 2 : 0; render(); } catch (e) { if (token) toast('Couldn\'t refresh', e.message); }
+  try { const t0 = Date.now(); state = await api('/api/me'); clockOffset = state.serverNow ? state.serverNow - (t0 + Date.now()) / 2 : 0; render(); refreshLocal(); } catch (e) { if (token) toast('Couldn\'t refresh', e.message); }
 }
 
 async function boot() {

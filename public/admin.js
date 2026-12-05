@@ -962,7 +962,7 @@ function leftText(at, done = 'turning off…') {
   return s ? (h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : h ? `${h}h ${m}m left` : m ? `${m}m ${sec}s left` : `${sec}s left`) : done;
 }
 
-// ---------- Turn off submissions (on Settings and Check-in) ----------
+// ---------- Turn off submissions (on the Check-in page) ----------
 // The switch plus an optional timer. rerender redraws the page it sits on.
 function subsCardHtml(s) {
   return `<div class="card sub-card">
@@ -1028,7 +1028,6 @@ async function viewSettings() {
     <div style="display:grid; gap:12px; max-width:720px">
       <h2 style="font-size:28px">Settings</h2>
       <label class="card setting ${s.teamLeaderboardAvailable ? '' : 'is-off'}"><div><b>Show leaderboard to teams</b>${s.teamLeaderboardAvailable ? '' : '<span class="soon">Coming soon</span>'}<div class="muted small">Teams see a live "Board" tab with all scores.</div></div><span class="switch"><input type="checkbox" id="setBoard" ${s.teamLeaderboardAvailable && s.showLeaderboard ? 'checked' : ''} ${s.teamLeaderboardAvailable ? '' : 'disabled'}><span></span></span></label>
-      ${subsCardHtml(s)}
       <label class="card setting"><div><b>Sound on new submissions</b><div class="muted small">Plays a chime when a team sends something.</div></div><span class="switch"><input type="checkbox" id="setSound" ${store.get('mm_sound') !== '0' ? 'checked' : ''}><span></span></span></label>
       ${driveCard(d)}
       <div class="card setting"><div><b>Export</b><div class="muted small">All submissions and review decisions as CSV.</div></div><button class="btn sm" id="exportBtn">Download CSV</button></div>
@@ -1036,7 +1035,6 @@ async function viewSettings() {
     </div>`);
   const save = body => api('/api/admin/settings', { method: 'POST', body: JSON.stringify(body) }).then(() => toast('Saved'));
   $('#setBoard').onchange = e => save({ showLeaderboard: e.target.checked });
-  bindSubsCard(s, viewSettings);
   $('#setSound').onchange = e => store.set('mm_sound', e.target.checked ? '1' : '0');
   $('#logoutBtn').onclick = logout;
   $('#driveConnect') && ($('#driveConnect').onclick = async () => {
