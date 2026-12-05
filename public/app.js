@@ -1204,7 +1204,16 @@ function renderCheckinBar() {
   const el = $('#checkinBar');
   const c = state?.checkin;
   if (!el) return;
-  if (!c?.open) { el.className = 'ci-bar hidden'; el.innerHTML = ''; return; }
+  if (!c?.open) {
+    // Before check-in has ever opened: nothing. Once it has opened and been turned off: say it's closed.
+    if (!c?.started || !c.closedAt) { el.className = 'ci-bar hidden'; el.innerHTML = ''; return; }
+    el.className = 'ci-bar closed';
+    el.innerHTML = `<div class="wrap ci-in"><span class="ci-ic">${icon(c.arrivedAt ? 'check' : 'pin')}</span>
+      <div class="ci-txt"><b>Check-in is closed</b><span>${c.arrivedAt
+        ? `Your team checked in at ${fmtClock(c.arrivedAt)}`
+        : `Closed at ${fmtClock(c.closedAt)} · your team didn't check in`}</span></div></div>`;
+    return;
+  }
   if (!c.arrivedAt) {
     el.className = 'ci-bar todo';
     el.innerHTML = `<div class="wrap ci-in"><span class="ci-ic">${icon('pin')}</span>

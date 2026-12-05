@@ -158,6 +158,8 @@
     .ci-bar .ci-in { display: flex; align-items: center; gap: 14px; padding: 16px; }
     .ci-bar.todo { background: var(--blue); color: var(--white); }
     .ci-bar.done { background: var(--ok-bg); color: var(--ok-fg); }
+    .ci-bar.closed { background: var(--paper); color: var(--ink); }
+    .ci-bar.closed .ci-ic { background: var(--white); border: 2px solid var(--ink); }
     .ci-ic { width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.18); }
     .ci-bar.done .ci-ic { background: var(--white); }
     .ci-bar.todo .ci-ic { animation: ci-pulse 1.6s ease-in-out infinite; }
