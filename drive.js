@@ -23,7 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { Readable } = require('stream');
+const { Readable, pipeline } = require('stream');
 const { db, UPLOAD_DIR, getSetting, setSetting } = require('./db');
 
 const API = process.env.DRIVE_API_BASE || 'https://www.googleapis.com';
@@ -383,10 +383,19 @@ function retryFailed() {
 }
 
 // Stream a Drive file to the browser, passing Range through so video seeking works.
+// Video players fetch a range, read a little and hang up, many times per video. When the viewer
+// hangs up, the Drive download must be cancelled too: left open it holds a connection to Google,
+// and an error on it later, with nobody listening, would crash the whole server.
 async function stream(driveId, req, res) {
   const headers = {};
   if (req.headers.range) headers.Range = req.headers.range;
-  const r = await gapi(`/drive/v3/files/${driveId}?alt=media&supportsAllDrives=true`, { headers });
+  const ac = new AbortController();
+  const cancel = () => ac.abort();
+  res.on('close', cancel);
+  let r;
+  try { r = await gapi(`/drive/v3/files/${driveId}?alt=media&supportsAllDrives=true`, { headers, signal: ac.signal }); }
+  catch (err) { if (ac.signal.aborted) return; throw err; }
+  if (res.destroyed) { r.body?.cancel().catch(() => {}); return; }
   res.status(r.status);
   for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
     const v = r.headers.get(h);
@@ -394,7 +403,10 @@ async function stream(driveId, req, res) {
   }
   if (!r.headers.get('accept-ranges')) res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', 'private, max-age=86400');
-  Readable.fromWeb(r.body).pipe(res);
+  pipeline(Readable.fromWeb(r.body, { signal: ac.signal }), res, err => {
+    res.off('close', cancel);
+    if (err && !ac.signal.aborted && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Drive stream:', err.message);
+  });
 }
 
 function info() {

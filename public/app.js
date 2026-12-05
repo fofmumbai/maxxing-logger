@@ -328,7 +328,7 @@ function shutSheet() {
 
 // Keep this task's captures, note and link on the server so the player can finish it later.
 async function saveDraft(taskId) {
-  draft.filter(d => d.state === 'error').forEach(d => { d.state = 'queued'; d.progress = 0; paintItem(d); });
+  draft.filter(d => d.state === 'error').forEach(requeue);
   sending = true;
   lockSheet(true);
   pump();
@@ -369,15 +369,35 @@ let sending = false;
 const fmtMB = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
+// On a moving phone the connection often drops silently: the request neither fails nor finishes.
+// So an upload with no bytes moving for STALL_MS is treated as dead, and network failures are
+// retried on their own a few times before the item turns red and asks for a tap.
+const STALL_MS = 30000;
+const RETRY_DELAYS = [2000, 5000, 10000, 20000];
+
 function pump() {
   if ($('#reqList')) { const t = state?.tasks.find(x => x.id === openTaskId); if (t) $('#reqList').outerHTML = reqListHtml(t); }
   const active = draft.filter(d => d.state === 'uploading').length;
-  draft.filter(d => d.state === 'queued').slice(0, Math.max(0, MAX_PARALLEL - active)).forEach(uploadItem);
+  const ready = draft.filter(d => d.state === 'queued' && !(d.retryAt > Date.now()));
+  ready.slice(0, Math.max(0, MAX_PARALLEL - active)).forEach(uploadItem);
   updateSendBtn();
 }
+// Fresh start for an item (manual retry, Send, Save): reset the automatic retry count.
+function requeue(d) { d.state = 'queued'; d.progress = 0; d.tries = 0; d.retryAt = 0; paintItem(d); }
+// Back online, or back in the app: retry right away instead of waiting out the backoff.
+function resumeUploads() {
+  if (!draft.length) return;
+  draft.forEach(d => {
+    if (d.state === 'queued') d.retryAt = 0;
+    else if (d.state === 'error' && d.retryable) requeue(d);
+  });
+  pump();
+}
+window.addEventListener('online', resumeUploads);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeUploads(); });
 
 function uploadItem(d) {
-  d.state = 'uploading'; d.progress = 0; d.error = '';
+  d.state = 'uploading'; d.progress = 0; d.error = ''; d.retryAt = 0;
   paintItem(d);
   const fd = new FormData();
   // Capture details go before the file so the server has them when the upload lands.
@@ -390,21 +410,37 @@ function uploadItem(d) {
   const xhr = d.xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/uploads');
   xhr.setRequestHeader('Authorization', 'Bearer ' + token);
-  xhr.upload.onprogress = e => { if (e.lengthComputable && !d.removed) { d.progress = e.loaded / e.total; paintItem(d); updateSendBtn(); } };
-  const finish = (ok, data = {}) => {
+  let lastMove = Date.now(), settled = false;
+  xhr.upload.onprogress = e => { lastMove = Date.now(); if (e.lengthComputable && !d.removed) { d.progress = e.loaded / e.total; paintItem(d); updateSendBtn(); } };
+  // retryable: the network failed (not the server saying no), so trying again can work.
+  const finish = (ok, data = {}, retryable = false) => {
+    if (settled) return;
+    settled = true;
+    clearInterval(watchdog);
     d.xhr = null;
     if (d.removed) { if (ok && data.id) api('/api/uploads/' + data.id, { method: 'DELETE' }).catch(() => {}); return; }
-    if (ok) { d.state = 'done'; d.uploadId = data.id; d.progress = 1; }
+    d.retryable = retryable;
+    if (ok) { d.state = 'done'; d.uploadId = data.id; d.progress = 1; d.tries = 0; }
+    else if (retryable && (d.tries = (d.tries || 0) + 1) <= RETRY_DELAYS.length) {
+      const wait = RETRY_DELAYS[d.tries - 1];
+      d.state = 'queued'; d.progress = 0; d.retryAt = Date.now() + wait;
+      setTimeout(pump, wait);
+    }
     else { d.state = 'error'; d.error = data.error || 'Upload failed'; }
     paintItem(d);
     pump();
   };
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastMove > STALL_MS) { finish(false, { error: 'Connection stalled' }, true); xhr.abort(); }
+  }, 5000);
   xhr.onload = () => {
     let data = {};
     try { data = JSON.parse(xhr.responseText); } catch {}
-    finish(xhr.status >= 200 && xhr.status < 300, data);
+    const s = xhr.status;
+    finish(s >= 200 && s < 300, data, s === 0 || s >= 500 || s === 408 || s === 429);
   };
-  xhr.onerror = () => finish(false, { error: 'No connection' });
+  xhr.onerror = () => finish(false, { error: 'No connection' }, true);
+  xhr.onabort = () => finish(false, { error: 'Upload stopped' }, true);
   xhr.send(fd);
 }
 
@@ -412,7 +448,8 @@ function overlayHtml(d) {
   if (d.state === 'done') return `<span class="ok" aria-label="Uploaded">${icon('check')}</span>`;
   if (d.state === 'error') return `<button class="up err" data-retry="${d.key}"><b>!</b><span>Tap to retry</span></button>`;
   const pct = Math.round((d.progress || 0) * 100);
-  return `<div class="up"><b>${d.state === 'queued' ? 'Waiting…' : pct >= 100 ? 'Saving…' : pct + '%'}</b><span class="upline"><i style="width:${pct}%"></i></span></div>`;
+  const waiting = d.retryAt ? 'Retrying…' : 'Waiting…';
+  return `<div class="up"><b>${d.state === 'queued' ? waiting : pct >= 100 ? 'Saving…' : pct + '%'}</b><span class="upline"><i style="width:${pct}%"></i></span></div>`;
 }
 function paintItem(d) {
   const el = document.querySelector(`.thumb[data-key="${d.key}"] .ov`);
@@ -433,7 +470,8 @@ function updateSendBtn() {
   if (!rq.ok && !sending) { btn.innerHTML = `<span style="display:grid; gap:4px; justify-items:center">Send for review<span class="small" style="font-weight:400">Still needed: ${esc(rq.missing.join(' · '))}</span></span>`; return; }
   if (!n) { btn.innerHTML = 'Send for review'; return; }
   const label = sending ? (done < n ? `Finishing uploads… ${pct}%` : 'Submitting…') : `Send ${n} item${n > 1 ? 's' : ''} for review`;
-  const sub = failed ? `${failed} failed, tap to retry` : done < n ? `Uploading ${done}/${n} · ${pct}%` : `All ${n} uploaded`;
+  const retrying = draft.some(d => d.state === 'queued' && d.retryAt);
+  const sub = failed ? `${failed} failed, tap to retry` : retrying ? 'Connection dropped, retrying…' : done < n ? `Uploading ${done}/${n} · ${pct}%` : `All ${n} uploaded`;
   btn.innerHTML = `<span style="display:grid; gap:6px; width:100%; justify-items:center">${label}<span class="small" style="font-weight:400">${sub}</span>${done < n ? `<span class="upbar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
 }
 
@@ -651,7 +689,7 @@ function renderSheet() {
   });
   document.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => {
     const d = draft.find(x => x.key === +b.dataset.retry);
-    if (d) { d.state = 'queued'; d.progress = 0; paintItem(d); pump(); }
+    if (d) { requeue(d); pump(); }
   });
   updateSendBtn();
   if (sending) lockSheet(true);
@@ -955,7 +993,7 @@ document.addEventListener('visibilitychange', () => {
 async function send() {
   const task = state.tasks.find(x => x.id === openTaskId);
   if (sending || !task || !reqStatus(task).ok) return;
-  draft.filter(d => d.state === 'error').forEach(d => { d.state = 'queued'; d.progress = 0; paintItem(d); });
+  draft.filter(d => d.state === 'error').forEach(requeue);
   sending = true;
   lockSheet(true);
   pump();
@@ -1039,7 +1077,10 @@ function connect() {
     toast(title, d.comment, d.status);
     navigator.vibrate?.(ok ? [80, 40, 80] : [200]);
     if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-      navigator.serviceWorker?.ready.then(r => r.showNotification(title, { body: d.comment || '', icon: '/img/icon-192.png', tag: 'review-' + d.submissionId }));
+      // Plain, factual wording: Chrome on Android runs an on-device spam filter over notification
+      // text, and short "+N" / reward-style titles from a new domain got flagged as "Possible spam".
+      const body = `Your team's "${d.task}" submission was ${ok ? `approved by the organisers (${d.points} points)` : 'sent back by the organisers'}.${d.comment ? ' Note: ' + d.comment : ''}`;
+      navigator.serviceWorker?.ready.then(r => r.showNotification(ok ? 'Submission approved' : 'Submission needs changes', { body, icon: '/img/icon-192.png', badge: '/img/icon-192.png', tag: 'review-' + d.submissionId }));
     }
     load();
   });

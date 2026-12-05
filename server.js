@@ -319,7 +319,12 @@ const upload = multer({
     filename: (req, file, cb) => {
       const ext = (path.extname(file.originalname || '').toLowerCase().match(/^\.[a-z0-9]{1,5}$/) || [''])[0]
         || (file.mimetype.startsWith('video/') ? '.mp4' : '.jpg');
-      cb(null, crypto.randomBytes(16).toString('hex') + ext);
+      const name = crypto.randomBytes(16).toString('hex') + ext;
+      // multer 1.x leaves the half-written file behind when the phone drops the connection mid-upload.
+      // Nothing references it, so delete it if the response never completes.
+      const res = req.res; // Express links each request to its response
+      res.on('close', () => { if (!res.writableFinished) fs.unlink(path.join(UPLOAD_DIR, name), () => {}); });
+      cb(null, name);
     },
   }),
   limits: { fileSize: MAX_FILE_MB * 1024 * 1024, files: MAX_FILES },
