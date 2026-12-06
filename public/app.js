@@ -251,8 +251,9 @@ function renderTeam() {
 async function renderBoard() {
   try {
     const rows = await api('/api/leaderboard');
+    // Once check-in has opened, teams that didn't check in can't win: listed last, unranked.
     $('#boardList').innerHTML = rows.map((r, i) => `
-      <div class="lb card ${r.id === state.team.id ? 'me' : ''}"><span class="rank">${i + 1}</span><span class="name">${esc(r.name)}</span><span class="pill pts">${r.points}</span></div>`).join('');
+      <div class="lb card ${r.id === state.team.id ? 'me' : ''} ${r.eligible === false ? 'out' : ''}"><span class="rank ${r.eligible !== false && i < 3 && r.points > 0 ? 'top' + (i + 1) : ''}">${r.eligible === false ? '–' : i + 1}</span><span class="name">${esc(r.name)}</span><span class="pill pts">${r.points}</span></div>`).join('');
   } catch (e) { $('#boardList').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 

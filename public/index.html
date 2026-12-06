@@ -302,11 +302,12 @@
 
     /* Leaderboard */
     .lb { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+    .lb.out { opacity: .55; }
     .lb .rank { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--paper); }
     .lb.me { background: var(--lime); }
-    .lb:nth-child(1) .rank { background: var(--ink); color: var(--lime); }
-    .lb:nth-child(2) .rank { background: var(--blue); color: #fff; }
-    .lb:nth-child(3) .rank { background: var(--coral); color: var(--ink); }
+    .lb .rank.top1 { background: var(--ink); color: var(--lime); }
+    .lb .rank.top2 { background: var(--blue); color: #fff; }
+    .lb .rank.top3 { background: var(--coral); color: var(--ink); }
     .linkbtn { border: 0; background: none; color: var(--muted); text-decoration: underline; font-size: 14px; cursor: pointer; padding: 12px; justify-self: center; }
     .lb .name { flex: 1; font-weight: 700; }
   </style>

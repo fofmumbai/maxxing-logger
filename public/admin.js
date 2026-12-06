@@ -465,14 +465,20 @@ async function viewQueue() {
 }
 
 // ---------- Leaderboard ----------
+// Medal colours for the top 3 by points, only once a team has scored (0–0 isn't a podium).
+const topClass = (i, points) => i < 3 && points > 0 ? 'top' + (i + 1) : '';
 async function viewBoard() {
-  const rows = await api('/api/admin/leaderboard');
-  // Points from approved tasks.
+  const [rows, ci] = await Promise.all([api('/api/admin/leaderboard'), api('/api/admin/checkin').catch(() => ({}))]);
+  // Points from approved tasks. Once check-in has opened, teams that didn't check in can't win:
+  // the server lists them last, and here they lose their rank number.
+  const firstOut = rows.findIndex(r => !r.eligible);
   paint(`<div class="toolbar"><h2>Leaderboard</h2></div>
+    ${firstOut >= 0 ? `<p class="muted small" style="margin:-6px 0 14px">Only teams that check in can win. ${ci.open ? 'Teams move up as they check in.' : 'Teams that didn\'t are listed at the bottom, unranked.'}</p>` : ''}
     <div class="card lb">
-      <div class="lbhead"><span class="rank"></span><span class="name">Team</span><span class="lbnum fin">Points</span></div>
-      ${rows.map(r => `
-      <a class="lbrow" ${isSuper() || me.teamIds.includes(r.id) ? `href="#/team/${r.id}"` : ''}><span class="rank">${rows.indexOf(r) + 1}</span><span class="name">${esc(r.name)}${isSuper() ? `<span class="lbstat">${r.approved} approved · ${r.pending} to review</span>` : ''}</span>
+      <div class="lbhead"><span class="rank"></span><span class="name">Team</span><span class="lbci">Check-in</span><span class="lbnum fin">Points</span></div>
+      ${rows.map((r, i) => `${i === firstOut ? `<div class="lbsep">${ci.open ? (i ? 'Not checked in yet' : 'No team has checked in yet') : "Didn't check in · can't win"}</div>` : ''}
+      <a class="lbrow ${r.eligible ? '' : 'out'}" ${isSuper() || me.teamIds.includes(r.id) ? `href="#/team/${r.id}"` : ''}><span class="rank ${r.eligible ? topClass(i, r.points) : ''}">${r.eligible ? i + 1 : '–'}</span><span class="name">${esc(r.name)}${isSuper() ? `<span class="lbstat">${r.approved} approved · ${r.pending} to review</span>` : ''}</span>
+        <span class="lbci">${r.arrivedAt ? `<span class="ci-yes" title="Checked in by ${esc(r.arrivedBy || '')}">${icon('check')}<span>${istTime(r.arrivedAt)}</span></span>` : '<span class="ci-no">Not in</span>'}</span>
         <span class="lbnum fin"><span class="pill pts">${r.points}</span></span></a>`).join('')}</div>`);
 }
 
@@ -1159,7 +1165,7 @@ function connect() {
   es.addEventListener('signout', () => { logout(); $('#loginErr').textContent = 'You were signed out. Log in again with your new password.'; });
   es.addEventListener('drive', () => route.name === 'settings' && render());
   es.addEventListener('checkin', () => {
-    if (route.name === 'checkin') render();
+    if (route.name === 'checkin' || route.name === 'board') render();
     else if (route.name === 'qr') refreshQrStats();
   });
 }

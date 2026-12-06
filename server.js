@@ -137,10 +137,15 @@ const scoreSql = `
     (SELECT COUNT(*) FROM members m WHERE m.team_id = t.id) AS member_count,
     (SELECT MAX(s.reviewed_at) FROM submissions s WHERE s.team_id = t.id AND s.status = 'approved') AS last_approved
   FROM teams t`;
+// Ranked by points (tie: whoever got there first). Once check-in has been opened, only teams that
+// checked in can win: they're ranked first, and teams that didn't check in drop below them, unranked.
 function leaderboard() {
+  const ct = checkinTeams();
+  const gated = !!getSetting('checkinOpenedAt', null);
   return db.prepare(`${scoreSql} ORDER BY t.id`).all()
-    .sort((a, b) => b.points - a.points || (a.last_approved ?? Infinity) - (b.last_approved ?? Infinity) || a.id - b.id)
-    .map(({ code, ...r }) => r);
+    .map(({ code, ...r }) => ({ ...r, arrivedAt: ct.get(r.id)?.arrivedAt ?? null, arrivedBy: ct.get(r.id)?.arrivedBy ?? null }))
+    .map(r => ({ ...r, eligible: !gated || !!r.arrivedAt }))
+    .sort((a, b) => b.eligible - a.eligible || b.points - a.points || (a.last_approved ?? Infinity) - (b.last_approved ?? Infinity) || a.id - b.id);
 }
 
 // ---------- End-of-day check-in ----------
@@ -282,13 +287,14 @@ app.post('/api/checkin', teamAuth, (req, res) => {
   if (!already) db.prepare('INSERT INTO checkins (member_id, team_id, at, method) VALUES (?, ?, ?, ?)').run(req.member.id, req.member.team_id, Date.now(), 'qr');
   toTeam(req.member.team_id, 'refresh', {});
   toAdmins('checkin', { teamId: req.member.team_id });
+  if (leaderboardForTeams()) toAllTeams('leaderboard', {}); // checking in can change the ranking
   if (leaderboardForTeams()) toAllTeams('leaderboard', {});
   res.json({ ok: true, checkin: checkinForTeam(req.member.team_id, req.member.id) });
 });
 
 app.get('/api/leaderboard', teamAuth, (req, res) => {
   if (!leaderboardForTeams()) return res.status(403).json({ error: 'Leaderboard is hidden right now.' });
-  res.json(leaderboard());
+  res.json(leaderboard().map(({ arrivedBy, ...r }) => r));
 });
 
 app.get('/api/events', teamAuth, (req, res) => {
