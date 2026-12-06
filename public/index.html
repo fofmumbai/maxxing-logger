@@ -303,6 +303,12 @@
     /* Leaderboard */
     .lb { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
     .lb.out { opacity: .55; }
+    .lb .name { display: grid; gap: 2px; }
+    .lb .you { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: var(--pill); background: var(--ink); color: #fff; font-size: 11px; font-weight: 800; vertical-align: 2px; }
+    .lb-ci { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--wf-green, #089B54); }
+    .lb-ci .i { width: 15px; height: 15px; padding: 2px; border-radius: 50%; background: var(--wf-green, #089B54); color: #fff; stroke-width: 3; }
+    .lb-sep { margin-top: 8px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    .lb-note { margin: -4px 0 4px; }
     .lb .rank { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--paper); }
     .lb.me { background: var(--lime); }
     .lb .rank.top1 { background: var(--ink); color: var(--lime); }

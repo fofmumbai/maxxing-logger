@@ -1033,7 +1033,7 @@ async function viewSettings() {
   paint(`
     <div style="display:grid; gap:12px; max-width:720px">
       <h2 style="font-size:28px">Settings</h2>
-      <label class="card setting ${s.teamLeaderboardAvailable ? '' : 'is-off'}"><div><b>Show leaderboard to teams</b>${s.teamLeaderboardAvailable ? '' : '<span class="soon">Coming soon</span>'}<div class="muted small">Teams see a live "Board" tab with all scores.</div></div><span class="switch"><input type="checkbox" id="setBoard" ${s.teamLeaderboardAvailable && s.showLeaderboard ? 'checked' : ''} ${s.teamLeaderboardAvailable ? '' : 'disabled'}><span></span></span></label>
+      <label class="card setting"><div><b>Show leaderboard to teams</b><div class="muted small">Teams see a live "Board" tab with every team's rank, points and check-in. Off by default.</div></div><span class="switch"><input type="checkbox" id="setBoard" ${s.showLeaderboard ? 'checked' : ''}><span></span></span></label>
       <label class="card setting"><div><b>Sound on new submissions</b><div class="muted small">Plays a chime when a team sends something.</div></div><span class="switch"><input type="checkbox" id="setSound" ${store.get('mm_sound') !== '0' ? 'checked' : ''}><span></span></span></label>
       ${driveCard(d)}
       <div class="card setting"><div><b>Export</b><div class="muted small">All submissions and review decisions as CSV.</div></div><button class="btn sm" id="exportBtn">Download CSV</button></div>

@@ -107,9 +107,8 @@ function teamScope(req, col) {
 }
 
 // ---------- Event switches ----------
-// Team leaderboard ("Board" tab) is switched off for now. Flip to true to bring back the admin toggle's effect.
-const TEAM_LEADERBOARD_AVAILABLE = false;
-const leaderboardForTeams = () => TEAM_LEADERBOARD_AVAILABLE && getSetting('showLeaderboard', false);
+// Team leaderboard ("Board" tab): off until an admin switches it on in Settings.
+const leaderboardForTeams = () => getSetting('showLeaderboard', false);
 
 // Submissions can be set to close automatically at a time (ms). When it passes, they're switched off
 // and the timer is cleared, so an organiser can switch them back on by hand afterwards.
@@ -137,15 +136,18 @@ const scoreSql = `
     (SELECT COUNT(*) FROM members m WHERE m.team_id = t.id) AS member_count,
     (SELECT MAX(s.reviewed_at) FROM submissions s WHERE s.team_id = t.id AND s.status = 'approved') AS last_approved
   FROM teams t`;
-// Ranked by points (tie: whoever got there first). Once check-in has been opened, only teams that
-// checked in can win: they're ranked first, and teams that didn't check in drop below them, unranked.
+// Ranked by points. Once check-in has been opened, only teams that checked in can win: they're ranked
+// first, and teams that didn't check in drop below them, unranked.
+// Ties on points: the team that checked in earlier wins; if neither has, whoever reached the score first.
 function leaderboard() {
   const ct = checkinTeams();
   const gated = !!getSetting('checkinOpenedAt', null);
   return db.prepare(`${scoreSql} ORDER BY t.id`).all()
     .map(({ code, ...r }) => ({ ...r, arrivedAt: ct.get(r.id)?.arrivedAt ?? null, arrivedBy: ct.get(r.id)?.arrivedBy ?? null }))
     .map(r => ({ ...r, eligible: !gated || !!r.arrivedAt }))
-    .sort((a, b) => b.eligible - a.eligible || b.points - a.points || (a.last_approved ?? Infinity) - (b.last_approved ?? Infinity) || a.id - b.id);
+    .sort((a, b) => b.eligible - a.eligible || b.points - a.points
+      || (a.arrivedAt ?? Infinity) - (b.arrivedAt ?? Infinity)
+      || (a.last_approved ?? Infinity) - (b.last_approved ?? Infinity) || a.id - b.id);
 }
 
 // ---------- End-of-day check-in ----------
@@ -288,13 +290,13 @@ app.post('/api/checkin', teamAuth, (req, res) => {
   toTeam(req.member.team_id, 'refresh', {});
   toAdmins('checkin', { teamId: req.member.team_id });
   if (leaderboardForTeams()) toAllTeams('leaderboard', {}); // checking in can change the ranking
-  if (leaderboardForTeams()) toAllTeams('leaderboard', {});
   res.json({ ok: true, checkin: checkinForTeam(req.member.team_id, req.member.id) });
 });
 
 app.get('/api/leaderboard', teamAuth, (req, res) => {
   if (!leaderboardForTeams()) return res.status(403).json({ error: 'Leaderboard is hidden right now.' });
-  res.json(leaderboard().map(({ arrivedBy, ...r }) => r));
+  const rows = leaderboard().map(({ id, name, points, eligible, arrivedAt }) => ({ id, name, points, eligible, arrivedAt }));
+  res.json({ teams: rows, checkinOpen: getSetting('checkinOpen', false), checkinStarted: !!getSetting('checkinOpenedAt', null) });
 });
 
 app.get('/api/events', teamAuth, (req, res) => {
@@ -600,7 +602,6 @@ app.get('/api/admin/summary', adminAuth, (req, res) => {
     submissionsOpen: getSetting('submissionsOpen', true),
     submissionsCloseAt: getSetting('submissionsCloseAt', null),
     submissionsAutoClosedAt: getSetting('submissionsAutoClosedAt', null),
-    teamLeaderboardAvailable: TEAM_LEADERBOARD_AVAILABLE,
   });
 });
 
@@ -847,6 +848,7 @@ function checkinSchedule() {
     console.log(`Check-in turned ${open ? 'on' : 'off'} automatically at ${new Date(at).toISOString()}`);
     toAllTeams('refresh', {});
     toAdmins('checkin', {});
+    if (leaderboardForTeams()) toAllTeams('leaderboard', {});
   }
 }
 setInterval(checkinSchedule, 5000);
@@ -869,6 +871,7 @@ app.post('/api/admin/checkin/settings', adminAuth, superOnly, (req, res) => {
   if (typeof b.open === 'boolean') setCheckinOpen(b.open);
   toAllTeams('refresh', {});
   toAdmins('checkin', {});
+  if (leaderboardForTeams()) toAllTeams('leaderboard', {});
   res.json({ ok: true, ...checkinConfig() });
 });
 // The code for the venue screen. The page asks again when it expires.
@@ -890,6 +893,7 @@ app.post('/api/admin/checkin/members/:id', adminAuth, superOnly, (req, res) => {
   } else db.prepare('DELETE FROM checkins WHERE member_id = ?').run(m.id);
   toTeam(m.team_id, 'refresh', {});
   toAdmins('checkin', { teamId: m.team_id });
+  if (leaderboardForTeams()) toAllTeams('leaderboard', {});
   res.json({ ok: true });
 });
 app.post('/api/admin/checkin/reset', adminAuth, superOnly, (req, res) => {
@@ -898,6 +902,7 @@ app.post('/api/admin/checkin/reset', adminAuth, superOnly, (req, res) => {
   setSetting('checkinOpen', false);
   toAllTeams('refresh', {});
   toAdmins('checkin', {});
+  if (leaderboardForTeams()) toAllTeams('leaderboard', {});
   res.json({ ok: true });
 });
 

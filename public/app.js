@@ -250,10 +250,15 @@ function renderTeam() {
 
 async function renderBoard() {
   try {
-    const rows = await api('/api/leaderboard');
+    const { teams: rows, checkinOpen, checkinStarted } = await api('/api/leaderboard');
     // Once check-in has opened, teams that didn't check in can't win: listed last, unranked.
-    $('#boardList').innerHTML = rows.map((r, i) => `
-      <div class="lb card ${r.id === state.team.id ? 'me' : ''} ${r.eligible === false ? 'out' : ''}"><span class="rank ${r.eligible !== false && i < 3 && r.points > 0 ? 'top' + (i + 1) : ''}">${r.eligible === false ? '–' : i + 1}</span><span class="name">${esc(r.name)}</span><span class="pill pts">${r.points}</span></div>`).join('');
+    const firstOut = rows.findIndex(r => !r.eligible);
+    const sep = i => i !== firstOut ? '' : `<div class="lb-sep">${checkinOpen ? (i ? 'Not checked in yet' : 'No team has checked in yet') : "Didn't check in · can't win"}</div>`;
+    $('#boardList').innerHTML = `<p class="muted small lb-note">${checkinStarted
+        ? (checkinOpen ? 'Only teams that check in can win. Teams move up as they check in.' : 'Final standings. Only teams that checked in could win.')
+        : 'Live scores from approved tasks. Only teams that check in at the end can win.'}</p>` +
+      rows.map((r, i) => `${sep(i)}
+      <div class="lb card ${r.id === state.team.id ? 'me' : ''} ${r.eligible ? '' : 'out'}"><span class="rank ${r.eligible && i < 3 && r.points > 0 ? 'top' + (i + 1) : ''}">${r.eligible ? i + 1 : '–'}</span><span class="name"><span>${esc(r.name)}${r.id === state.team.id ? ' <span class="you">You</span>' : ''}</span>${r.arrivedAt ? `<span class="lb-ci">${icon('check')}Checked in ${fmtClock(r.arrivedAt)}</span>` : ''}</span><span class="pill pts">${r.points}</span></div>`).join('');
   } catch (e) { $('#boardList').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
