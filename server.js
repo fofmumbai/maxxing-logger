@@ -234,7 +234,7 @@ function memberOut(m) {
 function teamState(teamId) {
   const team = db.prepare(`${scoreSql} WHERE t.id = ?`).get(teamId);
   const members = db.prepare(`SELECT ${MEMBER_COLS} FROM members WHERE team_id = ? ORDER BY id`).all(teamId).map(memberOut);
-  const tasks = db.prepare('SELECT id, title, description, points, min_photos, min_videos, needs_link, link_label, allow_gallery, opens_at, closes_at FROM tasks ORDER BY sort, id').all();
+  const tasks = db.prepare('SELECT id, title, description, points, min_photos, min_videos, needs_link, link_label, allow_gallery, opens_at, closes_at, special FROM tasks ORDER BY sort, id').all();
   const subs = db.prepare(`
     SELECT s.*, m.name AS member_name, k.title AS task_title, k.points
     FROM submissions s LEFT JOIN members m ON m.id = s.member_id JOIN tasks k ON k.id = s.task_id
@@ -772,6 +772,7 @@ function cleanTask(b) {
     needs_link: b.needs_link === true || b.needs_link === 1 || b.needs_link === '1' || b.needs_link === 'on' ? 1 : 0,
     link_label: String(b.link_label || '').trim().slice(0, 60),
     allow_gallery: b.allow_gallery === true || b.allow_gallery === 1 || b.allow_gallery === '1' || b.allow_gallery === 'on' ? 1 : 0,
+    special: b.special === true || b.special === 1 || b.special === '1' || b.special === 'on' ? 1 : 0, // shown with the special badge
   };
   if (t.min_photos + t.min_videos > MAX_FILES) t.min_photos = MAX_FILES - t.min_videos;
   const ms = v => { const n = Number(v); return Number.isFinite(n) && n > 1.5e12 && n < 4e12 ? Math.round(n) : null; };
@@ -785,8 +786,8 @@ app.post('/api/admin/tasks', adminAuth, superOnly, (req, res) => {
   const bad = taskError(t);
   if (bad) return res.status(400).json({ error: bad });
   const sort = (db.prepare('SELECT MAX(sort) m FROM tasks').get().m || 0) + 1;
-  db.prepare('INSERT INTO tasks (title, description, points, sort, min_photos, min_videos, needs_link, link_label, allow_gallery, opens_at, closes_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(t.title, t.description, t.points, sort, t.min_photos, t.min_videos, t.needs_link, t.link_label, t.allow_gallery, t.opens_at, t.closes_at);
+  db.prepare('INSERT INTO tasks (title, description, points, sort, min_photos, min_videos, needs_link, link_label, allow_gallery, opens_at, closes_at, special) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(t.title, t.description, t.points, sort, t.min_photos, t.min_videos, t.needs_link, t.link_label, t.allow_gallery, t.opens_at, t.closes_at, t.special);
   toAllTeams('refresh', {});
   res.json({ ok: true });
 });
@@ -794,8 +795,8 @@ app.put('/api/admin/tasks/:id', adminAuth, superOnly, (req, res) => {
   const t = cleanTask(req.body);
   const bad = taskError(t);
   if (bad) return res.status(400).json({ error: bad });
-  db.prepare('UPDATE tasks SET title = ?, description = ?, points = ?, min_photos = ?, min_videos = ?, needs_link = ?, link_label = ?, allow_gallery = ?, opens_at = ?, closes_at = ? WHERE id = ?')
-    .run(t.title, t.description, t.points, t.min_photos, t.min_videos, t.needs_link, t.link_label, t.allow_gallery, t.opens_at, t.closes_at, req.params.id);
+  db.prepare('UPDATE tasks SET title = ?, description = ?, points = ?, min_photos = ?, min_videos = ?, needs_link = ?, link_label = ?, allow_gallery = ?, opens_at = ?, closes_at = ?, special = ? WHERE id = ?')
+    .run(t.title, t.description, t.points, t.min_photos, t.min_videos, t.needs_link, t.link_label, t.allow_gallery, t.opens_at, t.closes_at, t.special, req.params.id);
   toAllTeams('refresh', {});
   res.json({ ok: true });
 });

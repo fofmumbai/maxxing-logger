@@ -81,7 +81,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS drive_folders (key TEXT PRIMARY KEY, id TEXT
 // What each task asks players to submit. 0 photos / 0 videos means no photo / video is asked for.
 {
   const cols = db.prepare('PRAGMA table_info(tasks)').all().map(c => c.name);
-  for (const [col, def] of [['min_photos', 'INTEGER NOT NULL DEFAULT 0'], ['min_videos', 'INTEGER NOT NULL DEFAULT 0'], ['needs_link', 'INTEGER NOT NULL DEFAULT 0'], ['link_label', "TEXT NOT NULL DEFAULT ''"], ['allow_gallery', 'INTEGER NOT NULL DEFAULT 0'], ['opens_at', 'INTEGER'], ['closes_at', 'INTEGER']]) {
+  for (const [col, def] of [['min_photos', 'INTEGER NOT NULL DEFAULT 0'], ['min_videos', 'INTEGER NOT NULL DEFAULT 0'], ['needs_link', 'INTEGER NOT NULL DEFAULT 0'], ['link_label', "TEXT NOT NULL DEFAULT ''"], ['allow_gallery', 'INTEGER NOT NULL DEFAULT 0'], ['opens_at', 'INTEGER'], ['closes_at', 'INTEGER'], ['special', 'INTEGER NOT NULL DEFAULT 0']]) {
     if (!cols.includes(col)) db.exec(`ALTER TABLE tasks ADD COLUMN ${col} ${def}`);
   }
   const scols = db.prepare('PRAGMA table_info(submissions)').all().map(c => c.name);
