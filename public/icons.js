@@ -27,7 +27,7 @@ const ICON_PATHS = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   alert: '<path d="M12 8v5M12 16.5h.01"/><circle cx="12" cy="12" r="9"/>',
 };
-// Special-task badge: a pink scalloped rosette with a dark centre, shown before the task's title.
+// Special-task badge: a pink scalloped rosette with a dark centre, shown after the task's title.
 const SPECIAL_BADGE = (() => {
   const n = 12, R = 9.2, c = 12, pts = [];
   for (let k = 0; k <= n; k++) { const a = (k / n) * 2 * Math.PI - Math.PI / 2; pts.push([c + R * Math.cos(a), c + R * Math.sin(a)]); }

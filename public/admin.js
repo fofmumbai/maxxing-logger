@@ -392,7 +392,7 @@ async function viewTeam(id) {
       <div class="card trow ${open ? 'open' : ''} ${status === 'pending' ? 'st-pending-row' : ''}">
         <button class="sum" data-toggle="${key}">
           <span class="num">#${i + 1}</span>
-          <span class="tt"><b>${specialBadge(t)}${esc(t.title)}</b><span class="muted small">${subs.length ? `${subs.length} submission${subs.length > 1 ? 's' : ''} · last ${ago(subs[0].created_at)}` : 'No submissions yet'}</span></span>
+          <span class="tt"><b>${esc(t.title)}${specialBadge(t)}</b><span class="muted small">${subs.length ? `${subs.length} submission${subs.length > 1 ? 's' : ''} · last ${ago(subs[0].created_at)}` : 'No submissions yet'}</span></span>
           <span style="display:flex; gap:6px; align-items:center"><span class="pill st-${status}">${STATUS[status]}</span><span class="pill pts">+${t.points}</span></span>
           <span class="chev">${icon('chevron-right')}</span>
         </button>
@@ -533,7 +533,7 @@ async function viewTasks() {
       <div class="card titem">
         <div class="tnum">${i + 1}</div>
         <div class="tmain">
-          <div class="ttop"><b>${specialBadge(t)}${esc(t.title)}</b><span class="pill pts">+${t.points}</span></div>
+          <div class="ttop"><b>${esc(t.title)}${specialBadge(t)}</b><span class="pill pts">+${t.points}</span></div>
           ${t.description ? `<div class="muted small tdesc">${esc(t.description)}</div>` : ''}
           <div class="treq">${reqPills(t)}${schedPill(t)}</div>
         </div>
@@ -583,7 +583,7 @@ function editTask(task, num = 1) {
         <label class="toggle-row"><span>${icon('link')}Link required</span><span class="switch"><input type="checkbox" name="needs_link" ${t.needs_link ? 'checked' : ''}><span></span></span></label>
         <label class="fl link-label ${t.needs_link ? '' : 'hidden'}">Link label (shown to players)<input class="input" name="link_label" maxlength="60" value="${esc(t.link_label)}" placeholder="e.g. Instagram reel link"></label>
         <label class="toggle-row gallery-row"><span>${icon('image')}Allow uploads from gallery</span><span class="switch"><input type="checkbox" name="allow_gallery" ${t.allow_gallery ? 'checked' : ''}><span></span></span></label>
-        <label class="toggle-row"><span>${SPECIAL_BADGE}Special task (badge before the title)</span><span class="switch"><input type="checkbox" name="special" ${t.special ? 'checked' : ''}><span></span></span></label>
+        <label class="toggle-row"><span>Special task (badge after the title)${SPECIAL_BADGE}</span><span class="switch"><input type="checkbox" name="special" ${t.special ? 'checked' : ''}><span></span></span></label>
       </fieldset>
       <fieldset class="reqset">
         <legend>Schedule <span class="muted small">(optional, IST)</span></legend>
@@ -614,7 +614,7 @@ function editTask(task, num = 1) {
     const errEl = f.querySelector('.sched-err'); errEl.textContent = err; errEl.classList.toggle('hidden', !err);
     // Same layout as the task row in the player app.
     f.querySelector('#tprev').innerHTML = `<div class="pv-task"><span class="pv-ic"></span>
-      <div><b>${specialBadge(v)}${esc(v.title || 'Untitled task')}</b><div class="pv-sub">#${num}<span class="pv-chips req-chips">${playerChips(v)}</span></div>${schedPill(v) ? `<div class="pv-sched">${schedPill(v)}</div>` : ''}</div>
+      <div><b>${esc(v.title || 'Untitled task')}${specialBadge(v)}</b><div class="pv-sub">#${num}<span class="pv-chips req-chips">${playerChips(v)}</span></div>${schedPill(v) ? `<div class="pv-sched">${schedPill(v)}</div>` : ''}</div>
       <span class="pill pts">+${v.points}</span></div>`;
   };
   f.oninput = preview;

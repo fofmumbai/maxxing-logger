@@ -199,7 +199,7 @@ function render() {
     <button class="task card ${status} ${(status === 'todo' || status === 'rejected') && ['upcoming', 'closed'].includes(taskWindow(t).state) ? 'w-' + taskWindow(t).state : ''}" data-task="${t.id}" aria-label="${esc(t.title)}, ${STATUS_LABEL[status]}, ${t.points} points">
       <span class="ic ${status}">${(status === 'todo' || status === 'rejected') && taskWindow(t).state === 'upcoming' ? icon('lock') : STATUS_ICON[status]}</span>
       <div>
-        <h3>${specialBadge(t)}${esc(t.title)}</h3>
+        <h3>${esc(t.title)}${specialBadge(t)}</h3>
         <div class="sub ${status}">#${tasks.indexOf(t) + 1}${status === 'todo' ? '' : ' · ' + STATUS_LABEL[status]}<span class="req-chips">${reqChips(t)}</span>${status === 'todo' || status === 'rejected' ? localCounts[t.id] ? `<span class="draft-chip warn">${icon('note')}${localCounts[t.id]} not uploaded</span>` : savedDraft(t.id) ? `<span class="draft-chip">${icon('note')}Draft saved</span>` : '' : ''}</div>
         ${schedLine(t, status)}
       </div>
@@ -753,7 +753,7 @@ function renderSheet() {
         <div class="pills"><span class="pill st-${status}">${STATUS_LABEL[status]}</span><span class="pill pts">+${t.points} pts</span></div>
         <button class="x-btn" id="closeSheet" aria-label="Close">${ICON_X}</button>
       </div>
-      <h2>${specialBadge(t)}${esc(t.title)}</h2>
+      <h2>${esc(t.title)}${specialBadge(t)}</h2>
       ${t.description ? `<p class="desc">${esc(t.description)}</p>` : ''}
       ${body}
     </div></div>`;
