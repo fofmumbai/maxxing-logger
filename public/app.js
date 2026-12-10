@@ -44,7 +44,6 @@ let filter = 'all';
 let taskQuery = '';
 const fold = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 // Task order: 'num' (task number) or 'points' (most points first). Remembered per phone.
-let taskSort = store.get('mm_task_sort') === 'points' ? 'points' : 'num';
 let tab = 'tasks';
 let es = null;
 let openTaskId = null;
@@ -183,7 +182,6 @@ function render() {
   const counts = { all: tasks.length, todo: 0, pending: 0, approved: 0, rejected: 0 };
   statuses.forEach(s => counts[s.status]++);
   // Rejected first after To do: those need the team's attention. Empty filters are hidden (except All / To do).
-  document.querySelectorAll('[data-sort]').forEach(b => { b.classList.toggle('on', b.dataset.sort === taskSort); b.setAttribute('aria-pressed', b.dataset.sort === taskSort); });
   $('#filterChips').innerHTML = ['all', 'todo', 'rejected', 'pending', 'approved'].filter(f => f === 'all' || f === 'todo' || counts[f] || filter === f).map(f =>
     `<button class="chip ${filter === f ? 'on' : ''}" data-f="${f}">${f === 'all' ? 'All' : STATUS_LABEL[f]}<span class="n">${counts[f]}</span></button>`).join('');
   $('#filterChips').classList.toggle('hidden', tab !== 'tasks');
@@ -194,7 +192,6 @@ function render() {
   const qNum = /^#?\d+$/.test(q) ? +q.replace('#', '') : 0;
   const list = statuses.filter(s => (filter === 'all' || s.status === filter)
     && (!q || fold(s.t.title).includes(q) || tasks.indexOf(s.t) + 1 === qNum));
-  if (taskSort === 'points') list.sort((a, b) => b.t.points - a.t.points || tasks.indexOf(a.t) - tasks.indexOf(b.t));
   $('#taskList').innerHTML = list.length ? list.map(({ t, status }) => `
     <button class="task card ${status} ${(status === 'todo' || status === 'rejected') && ['upcoming', 'closed'].includes(taskWindow(t).state) ? 'w-' + taskWindow(t).state : ''}" data-task="${t.id}" aria-label="${esc(t.title)}, ${STATUS_LABEL[status]}, ${t.points} points">
       <span class="ic ${status}">${(status === 'todo' || status === 'rejected') && taskWindow(t).state === 'upcoming' ? icon('lock') : STATUS_ICON[status]}</span>
@@ -1203,13 +1200,6 @@ document.addEventListener('click', e => {
   }
   const task = e.target.closest('[data-task]');
   if (task) return openTask(+task.dataset.task);
-  const sortBtn = e.target.closest('[data-sort]');
-  if (sortBtn) {
-    taskSort = sortBtn.dataset.sort;
-    store.set('mm_task_sort', taskSort);
-    render();
-    return;
-  }
   const chip = e.target.closest('[data-f]');
   if (chip) { filter = chip.dataset.f; render(); return; }
   const nav = e.target.closest('nav.bottom [data-tab]');
