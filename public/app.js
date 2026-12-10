@@ -869,6 +869,7 @@ async function startStream() {
     v.srcObject = cam.stream;
     v.classList.toggle('mirror', cam.facing === 'user');
     await v.play().catch(() => {});
+    setupZoom();
   } catch (err) {
     const denied = err.name === 'NotAllowedError' || err.name === 'SecurityError';
     camMsg(denied
@@ -934,13 +935,16 @@ async function takePhoto() {
   $('#camFlash').classList.add('on');
   setTimeout(() => $('#camFlash').classList.remove('on'), 60);
   // Grab the frame once at full size; every re-encode below starts from this.
-  const base = Math.min(1, PHOTO_MAX_EDGE / Math.max(v.videoWidth, v.videoHeight));
+  // Digital zoom (phones without camera zoom): keep the centre, as the enlarged preview shows.
+  const z = zoom.hw ? 1 : zoom.level;
+  const cw = v.videoWidth / z, ch = v.videoHeight / z;
+  const base = Math.min(1, PHOTO_MAX_EDGE / Math.max(cw, ch));
   const src = document.createElement('canvas');
-  src.width = Math.round(v.videoWidth * base);
-  src.height = Math.round(v.videoHeight * base);
+  src.width = Math.round(cw * base);
+  src.height = Math.round(ch * base);
   const sctx = src.getContext('2d');
   if (cam.facing === 'user') { sctx.translate(src.width, 0); sctx.scale(-1, 1); }
-  sctx.drawImage(v, 0, 0, src.width, src.height);
+  sctx.drawImage(v, (v.videoWidth - cw) / 2, (v.videoHeight - ch) / 2, cw, ch, 0, 0, src.width, src.height);
   const blob = await encodeJpeg(src);
   if (!blob) return;
   if (cam.onShot) cam.onShot(blob); // onboarding selfie
@@ -1058,6 +1062,54 @@ function stopRecording() {
   clearInterval(cam.timer);
   if (cam.recorder?.state === 'recording') cam.recorder.stop();
   updateCamUi();
+}
+
+// ---------- Camera zoom (pinch) ----------
+// Pinching on the camera screen zooms the camera, never the page (page zoom pushed the shutter off screen).
+// Uses the camera's own zoom where the phone offers it (most Android phones), so photos and videos are
+// both zoomed. Otherwise a digital zoom: the preview is enlarged and photos are cropped to match.
+// Video can't be cropped live, so without camera zoom it stays at 1×.
+const zoom = { level: 1, min: 1, max: 1, hw: false, pinch: null, raf: 0 };
+function setupZoom() {
+  const track = cam.stream?.getVideoTracks()[0];
+  const caps = track?.getCapabilities?.() || {};
+  zoom.hw = !!(caps.zoom && caps.zoom.max > caps.zoom.min);
+  zoom.min = zoom.hw ? caps.zoom.min : 1;
+  zoom.max = zoom.hw ? Math.min(caps.zoom.max, 10) : cam.mode === 'photo' ? 4 : 1;
+  zoom.level = zoom.hw ? Math.max(zoom.min, Math.min(1, zoom.max)) : 1;
+  applyZoom();
+}
+function applyZoom() {
+  zoom.level = Math.min(zoom.max, Math.max(zoom.min, zoom.level));
+  const v = $('#camView'), pill = $('#camZoom');
+  if (zoom.hw) {
+    v.style.scale = '';
+    // One camera update per frame; pinch events come faster than the camera can follow.
+    if (!zoom.raf) zoom.raf = requestAnimationFrame(() => {
+      zoom.raf = 0;
+      cam.stream?.getVideoTracks()[0]?.applyConstraints({ advanced: [{ zoom: zoom.level }] }).catch(() => {});
+    });
+  } else v.style.scale = zoom.level > 1 ? String(zoom.level) : '';
+  pill.classList.toggle('hidden', zoom.max <= zoom.min);
+  pill.textContent = (Math.round(zoom.level * 10) / 10) + '×';
+}
+$('#camZoom').onclick = () => { zoom.level = Math.max(zoom.min, Math.min(1, zoom.max)); applyZoom(); };
+{
+  const camEl = $('#cam');
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  camEl.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) { e.preventDefault(); zoom.pinch = { d: dist(e.touches) || 1, z: zoom.level }; }
+  }, { passive: false });
+  camEl.addEventListener('touchmove', e => {
+    if (e.touches.length < 2) return;
+    e.preventDefault(); // no page zoom or scroll
+    if (zoom.pinch) { zoom.level = zoom.pinch.z * dist(e.touches) / zoom.pinch.d; applyZoom(); }
+  }, { passive: false });
+  camEl.addEventListener('touchend', e => { if (e.touches.length < 2) zoom.pinch = null; });
+  // iPhone Safari zooms the page with its own gesture events: block them while the camera is open.
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => {
+    if (!camEl.classList.contains('hidden')) e.preventDefault();
+  }, { passive: false }));
 }
 
 $('#camShutter').onclick = () => {

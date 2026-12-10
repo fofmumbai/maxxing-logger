@@ -251,7 +251,8 @@
     .codebox b { font-size: 34px; letter-spacing: .25em; }
 
     /* In-app camera */
-    .cam { position: fixed; inset: 0; z-index: 60; background: #000; color: #fff; display: grid; grid-template-rows: auto 1fr auto; }
+    .cam { position: fixed; inset: 0; z-index: 60; background: #000; color: #fff; display: grid; grid-template-rows: auto 1fr auto; touch-action: none; overflow: hidden; }
+    .cam-zoom { justify-self: center; min-width: 48px; border: 0; border-radius: var(--pill); padding: 6px 12px; background: rgba(0,0,0,.5); color: var(--lime); font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer; box-shadow: 0 0 0 1.5px rgba(255,255,255,.6); }
     .cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .cam video.mirror { transform: scaleX(-1); }
     .cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
@@ -418,6 +419,7 @@
     </div>
     <div class="cam-msg hidden" id="camMsg"></div>
     <div class="cam-bottom">
+      <button class="cam-zoom hidden" id="camZoom" type="button" aria-label="Zoom (tap for 1×)">1×</button>
       <div class="cam-modes">
         <button data-mode="photo" class="on">Photo</button>
         <button data-mode="video">Video</button>
