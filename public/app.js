@@ -1349,13 +1349,14 @@ function renderCheckinBar() {
     el.innerHTML = `<div class="wrap ci-in"><span class="ci-ic">${icon(c.arrivedAt ? 'check' : 'pin')}</span>
       <div class="ci-txt"><b>Check-in is closed</b><span>${c.arrivedAt
         ? `Your team checked in at ${fmtClock(c.arrivedAt)}`
-        : `Closed at ${fmtClock(c.closedAt)} · your team didn't check in`}</span></div></div>`;
+        : `Closed at ${fmtClock(c.closedAt)} · your team didn't check in, so it's disqualified`}</span></div></div>`;
     return;
   }
   if (!c.arrivedAt) {
     el.className = 'ci-bar todo';
     el.innerHTML = `<div class="wrap ci-in"><span class="ci-ic">${icon('pin')}</span>
-      <div class="ci-txt"><b>Check-in is open</b><span>${c.closeAt ? `Until ${fmtClock(c.closeAt)} · ` : ''}one scan per team at the venue</span></div>
+      <div class="ci-txt"><b>Check-in is open</b><span>${c.closeAt ? `Until ${fmtClock(c.closeAt)} · ` : ''}one scan per team at the venue</span>
+        <span class="ci-warn">${c.closeAt ? `Not checked in by ${fmtClock(c.closeAt)}? Your team is disqualified.` : "Teams that don't check in are disqualified."}</span></div>
       <button class="btn sm ci-btn" id="ciScan">Scan QR</button></div>`;
     $('#ciScan').onclick = openScanner;
     return;
