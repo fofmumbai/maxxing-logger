@@ -235,7 +235,8 @@ function subCard(s, { showTeam = false, showTask = false, attempt = null } = {})
       <div class="hd">
         <div>
           ${showTeam ? `<a class="team" href="#/team/${s.team_id}">${esc(s.team_name)}${icon('chevron-right')}</a>` : ''}
-          ${showTask ? `<h3>${esc(s.task_title)}</h3>` : ''}
+          ${showTask ? `<h3>${esc(s.task_title)}${specialBadge({ special: s.task_special })}</h3>` : ''}
+          ${showTask && s.task_description ? `<div class="task-desc">${esc(s.task_description)}</div>` : ''}
           ${attempt ? `<b>Attempt ${attempt}</b>` : ''}
           <div class="muted small">by ${esc(s.member_name || 'removed member')} · ${ago(s.created_at)} · ${s.media.length} file${s.media.length === 1 ? '' : 's'}</div>
         </div>

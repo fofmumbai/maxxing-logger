@@ -614,7 +614,7 @@ app.get('/api/admin/submissions', adminAuth, (req, res) => {
   // Pending queue is oldest-first (fair review order); everything else newest-first.
   const order = req.query.status === 'pending' ? 's.id ASC' : 's.id DESC';
   const rows = db.prepare(`
-    SELECT s.*, t.name AS team_name, k.title AS task_title, k.points, k.description AS task_description, m.name AS member_name
+    SELECT s.*, t.name AS team_name, k.title AS task_title, k.points, k.description AS task_description, k.special AS task_special, m.name AS member_name
     FROM submissions s JOIN teams t ON t.id = s.team_id JOIN tasks k ON k.id = s.task_id
     LEFT JOIN members m ON m.id = s.member_id
     WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 300`).all(...args);
