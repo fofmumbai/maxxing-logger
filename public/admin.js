@@ -34,6 +34,7 @@ async function api(path, opts = {}) {
 }
 const TOAST_MAX = 3;
 function toast(title, body = '', kind = '') {
+  if (document.body.classList.contains('qr-mode')) return; // the venue QR screen stays clear
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
   el.innerHTML = `<b>${esc(title)}</b>${body ? `<span>${esc(body)}</span>` : ''}<button class="toast-x" aria-label="Dismiss">${icon('x')}</button>`;
